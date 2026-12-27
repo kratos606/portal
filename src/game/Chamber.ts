@@ -1,0 +1,477 @@
+import * as T from 'three'
+import { chambers } from '../content'
+import type { GameEvents, Action, Hud } from './contracts'
+import { initialHud } from './contracts'
+import type { Sound } from './audio'
+import { Body, Physics, type Bullet, CUBE_H } from './physics'
+import { makeLayout, UP, V, Z, type Layout } from './layout'
+import type { Input } from './input'
+import { Portals } from './portals'
+import { palette, release, type Maps } from './graphics'
+import { Architecture } from './architecture'
+import { Iris, Pilot, Projector } from './actors'
+import { Devices } from './devices'
+import { Discharge, Energy } from './energy'
+import { Dessert } from './cake'
+
+const horizontal = (a: T.Vector3, b: T.Vector3) => Math.hypot(a.x - b.x, a.z - b.z)
+const gateColors = ['#1c9bff', '#ff9227']
+
+export class Chamber {
+  readonly scene = new T.Scene()
+  readonly camera = new T.PerspectiveCamera(67, 1, 0.025, 80)
+  readonly level: Layout
+  readonly physics: Physics
+  readonly player: Body
+  readonly cube?: Body
+  readonly portals: Portals
+  readonly energy: Energy
+  private readonly info: (typeof chambers)[number]
+  private readonly architecture: Architecture
+  private readonly devices: Devices
+  private readonly iris: Iris
+  private readonly pilot: Pilot
+  private readonly pulse: Discharge
+  private readonly dessert?: Dessert
+  private readonly bridge?: Body
+  private bridgeX: number | null = null
+  private time = 0
+  private stepPhase = 0
+  private walk = 0
+  private foot = 0
+  private lastGround = -1
+  private jumpUntil = -1
+  private cushion = 0
+  private noticeUntil = -1
+  private captionUntil = -1
+  private introAt = -1
+  private pressed = false
+  private projected = false
+  private finished = false
+  private hud: Hud = { ...initialHud }
+  private lastHud = ''
+
+  constructor(
+    index: number,
+    api: Bullet,
+    maps: Maps,
+    private input: Input,
+    private sound: Sound,
+    private gun: Projector,
+    private events: GameEvents,
+  ) {
+    this.level = makeLayout(index)
+    this.info = chambers[index]
+    this.physics = new Physics(api)
+    const l = this.level
+    for (const s of l.solids) this.physics.solid(s.center, s.size)
+    if (l.pad) this.physics.solid(l.pad.clone().add(V(0, 0.024)), V(1.91, 0.055, 1.91))
+    if (index === 2) {
+      this.bridge = this.physics.solid(V(0, -0.12), V(2.6, 0.29, 2 * Z))
+      this.bridge.enable(false)
+    }
+    this.player = this.physics.player(l.spawn)
+    if (l.cube) this.cube = this.physics.cube(l.cube)
+    const p = palette()
+    this.architecture = new Architecture(this.scene, l, maps, p)
+    this.portals = new Portals(l, this.scene)
+    this.devices = new Devices(this.scene, p, l)
+    this.energy = new Energy(this.scene, p, l)
+    this.pulse = new Discharge(this.scene)
+    this.iris = new Iris(
+      this.scene,
+      p,
+      V(index === 5 ? 3.96 : -0.87, 3.8 + Math.min(l.gallery, 0.83), index === 5 ? -2.65 : 1.18),
+    )
+    this.pilot = new Pilot(this.scene, p)
+    if (l.cake) this.dessert = new Dessert(this.scene, p)
+    this.reset(true)
+  }
+
+  private reset(first = false) {
+    this.hud = { ...initialHud }
+    this.pressed = false
+    this.projected = false
+    this.pulse.clear()
+    this.finished = false
+    this.player.warp(this.level.spawn)
+    this.player.cooldown = 0.2
+    if (this.cube && this.level.cube) {
+      this.cube.held(false)
+      this.cube.warp(this.level.cube)
+      this.cube.cooldown = 0.2
+    }
+    this.input.clear()
+    this.input.yaw = 0
+    this.input.pitch = this.level.index === 3 ? -0.038 : 0.011
+    this.portals.reset()
+    this.setBridge()
+    this.gun.fire(0)
+    this.captionUntil = 0
+    this.jumpUntil = -1
+    this.lastGround = -1
+    this.stepPhase = this.walk = this.foot = 0
+    this.cushion = 0.65
+    this.introAt = first ? this.time + 0.45 : -1
+    this.view()
+    this.energy.update(this.time, this.portals, false)
+    if (!first) {
+      this.sound.quiet()
+      this.sound.select()
+      this.notify('Chamber reset')
+      this.events.flash('#cedbe5')
+    }
+  }
+
+  private setBridge() {
+    if (!this.bridge) return
+    const gate = this.portals.output('bridge')
+    const x = gate?.face.id === 'projector' ? gate.center.x : null
+    if (x === this.bridgeX) return
+    this.bridge.enable(false)
+    if (x !== null) {
+      this.bridge.warp(V(x, -0.12))
+      this.bridge.enable(true)
+      this.sound.open()
+    }
+    this.bridgeX = x
+  }
+
+  private notify(text: string, duration = 1.65) {
+    this.hud.notice = text
+    this.noticeUntil = this.time + duration
+  }
+  private say(text: string) {
+    this.hud.caption = text
+    this.captionUntil = this.time + Math.max(4, text.length * 0.076 + 0.5)
+    this.sound.speak(text)
+  }
+  private view() {
+    const c = this.camera
+    c.position.copy(this.player.pos)
+    c.position.y += 0.69 + Math.sin(this.stepPhase * 2) * this.walk * 0.019
+    c.rotation.set(this.input.pitch, this.input.yaw, 0, 'YXZ')
+    c.updateMatrixWorld()
+  }
+  private canPlace() {
+    const pad = this.level.pad,
+      cube = this.cube
+    return !!(
+      cube &&
+      pad &&
+      (horizontal(cube.pos, pad) < 1.64 || horizontal(this.player.pos, pad) < 2.05) &&
+      Math.abs(this.player.pos.y - pad.y) < 2.45
+    )
+  }
+  private canPick() {
+    if (!this.cube || this.cube.pos.distanceTo(this.player.pos) > 3.65) return false
+    const dir = this.cube.pos.clone().sub(this.camera.position)
+    const r = new T.Ray(this.camera.position, dir.clone().normalize())
+    const hit = V()
+    return (
+      r.direction.dot(this.camera.getWorldDirection(V())) > -0.12 &&
+      !this.level.solids.some(
+        (s) => r.intersectBox(s.bounds, hit) && hit.distanceTo(this.camera.position) < dir.length() - 0.12,
+      )
+    )
+  }
+  private atTerminal() {
+    if (this.hud.carrying || horizontal(this.level.terminal, this.player.pos) >= 2.68 || this.player.pos.y >= 3)
+      return false
+    const toScreen = this.level.terminal.clone().add(V(0, 1.58)).sub(this.camera.position).normalize()
+    return this.camera.getWorldDirection(V()).dot(toScreen) > 0.48
+  }
+  private use() {
+    this.view()
+    if (this.atTerminal()) {
+      this.sound.select()
+      this.events.file(this.info.tab)
+      return
+    }
+    if (this.level.cake) {
+      if (horizontal(this.player.pos, this.level.cake) < 3.35) this.finish()
+      else this.notify('Move closer to the cake')
+      return
+    }
+    const cube = this.cube
+    if (!cube) {
+      this.notify('Use the two portal triggers')
+      return
+    }
+    if (this.hud.carrying) {
+      cube.held(false)
+      this.projected = false
+      this.hud.carrying = false
+      const pad = this.level.pad
+      if (pad && this.canPlace()) {
+        cube.warp(pad.clone().add(V(0, 0.82)))
+      } else {
+        cube.velocity(this.player.vel.clone().multiplyScalar(0.35))
+      }
+      this.sound.pick(false)
+    } else if (this.canPick()) {
+      cube.held(true)
+      this.hud.carrying = true
+      this.pressed = false
+      this.sound.pick(true)
+    } else this.notify('Move closer to the cube')
+  }
+  command(key: Action) {
+    if (this.finished) return
+    if (key === 'use') this.use()
+    if (key === 'jump') this.jumpUntil = this.time + 0.16
+    if (key === 'reset') this.reset()
+    if (key === 'hint') {
+      this.introAt = -1
+      this.hud.hint = !this.hud.hint
+      if (this.hud.hint) this.say(this.info.hint)
+      else {
+        this.hud.caption = ''
+        this.sound.quiet()
+      }
+    }
+    if (key === 'blue' || key === 'orange') {
+      const index = key === 'orange' ? 1 : 0
+      this.view()
+      const { gate, point } = this.portals.aim(this.camera.position, this.camera.getWorldDirection(V()))
+      this.gun.fire(index)
+      this.pulse.fire(this.camera, point, index, this.time)
+      if (!gate || !this.portals.set(index, gate)) {
+        this.sound.fail()
+        this.notify(!gate ? 'Aim at a white panel' : 'Portals need separate openings')
+      } else {
+        this.hud.notice = ''
+        this.sound.shot(index)
+        this.setBridge()
+        this.energy.update(this.time, this.portals, this.pressed)
+      }
+    }
+  }
+
+  private move(dt: number) {
+    const player = this.player,
+      input = this.input
+    input.step(dt)
+    const move = V(input.x, 0, input.z).clampLength(0, 1).applyAxisAngle(UP, input.yaw)
+    const velocity = player.vel.clone()
+    const acceleration = player.grounded ? 21 : player.cooldown > 0 ? 2 : 8
+    velocity.x = T.MathUtils.damp(velocity.x, move.x * 5.15, acceleration, dt)
+    velocity.z = T.MathUtils.damp(velocity.z, move.z * 5.15, acceleration, dt)
+    const lift = this.level.lift
+    if (player.grounded) this.lastGround = this.time
+    if (lift && this.pressed && horizontal(player.pos, lift) < 1.33) {
+      velocity.y = 4.65
+      velocity.x += (lift.x - player.pos.x) * dt * 22
+      velocity.z += (lift.z - player.pos.z) * dt * 22
+    } else if (this.jumpUntil >= this.time && this.time - this.lastGround < 0.1 && velocity.y < 1.5) {
+      velocity.y = 6.6
+      this.lastGround = -1
+      this.jumpUntil = -1
+      this.sound.step()
+    }
+    player.velocity(velocity)
+    if (this.cube && this.hud.carrying) {
+      const aim = V(-0.29, 0, -2.16).applyAxisAngle(UP, input.yaw)
+      aim.y = T.MathUtils.clamp(0.055 + 1.91 * Math.sin(input.pitch), -0.34, 1.42)
+      aim.add(player.pos)
+      const grip = this.portals.projectGrip(player.pos, aim)
+      if (Boolean(grip) !== this.projected) {
+        this.cube.warp(grip || player.pos)
+        this.projected = Boolean(grip)
+      }
+      const want = (grip || aim).sub(this.cube.pos).multiplyScalar(15).clampLength(0, 19)
+      want.y += 0.2
+      this.cube.velocity(want)
+    }
+  }
+
+  private transfer() {
+    const pass = this.portals.cross(this.player)
+    if (pass) {
+      const heading = V(0, 0, -1).applyAxisAngle(UP, this.input.yaw).applyQuaternion(pass.rotation)
+      if (pass.vertical) {
+        if (!pass.out.y) heading.copy(pass.out)
+        this.input.pitch = pass.out.y ? -0.22 : -0.06
+      }
+      if (Math.hypot(heading.x, heading.z) > 0.01) this.input.yaw = Math.atan2(-heading.x, -heading.z)
+      if (this.cube && this.hud.carrying) {
+        const carry = V(0, 0.27, -1.58).applyAxisAngle(UP, this.input.yaw).add(this.player.pos)
+        this.cube.warp(carry, this.player.vel)
+        this.projected = false
+        this.cube.cooldown = 0.4
+      }
+      this.sound.transit()
+      if (this.level.lift && !pass.out.y && this.hud.powered) {
+        this.hud.hint = false
+        this.say(this.info.solved)
+      }
+      this.events.flash(gateColors[pass.color])
+    }
+    if (this.cube && !this.hud.carrying && this.portals.cross(this.cube)) this.sound.transit()
+  }
+
+  private recover(dt: number) {
+    this.cushion -= dt
+    const pos = this.player.pos
+    const laser = this.cushion <= 0 && this.energy.touchesBeam(pos)
+    if (pos.y < -2.7 || Math.abs(pos.x) > 11 || Math.abs(pos.z) > 12 || pos.y > 11 || laser) {
+      const checkpoint = this.level.index === 4 && this.pressed
+      this.player.warp(checkpoint ? V(0, 3.55, -7.3) : this.level.spawn)
+      this.input.yaw = 0
+      this.input.pitch = 0
+      this.sound.fail()
+      this.projected = false
+      this.events.flash(laser ? '#ec4525' : '#121c21')
+      this.notify(laser ? 'Avoid the laser' : 'Returned to safe ground')
+      this.cushion = 1.2
+      if (this.hud.carrying && this.cube) this.cube.warp(this.player.pos.clone().add(V(0, 0.2, -1.68)))
+    }
+    if (this.cube && this.level.cube) {
+      const c = this.cube.pos
+      if (c.y < -2.4 || Math.abs(c.x) > 10.2 || Math.abs(c.z) > 11.2 || c.y > 10.3) {
+        this.cube.warp(this.level.cube)
+        this.cube.held(false)
+        this.hud.carrying = false
+        this.notify('Cube returned to its starting point')
+      }
+    }
+  }
+
+  private circuit() {
+    const { pad, beam, exit, cake, lift } = this.level
+    const wasPressed = this.pressed
+    if (pad && this.cube) {
+      const pos = this.cube.pos
+      this.pressed = !this.hud.carrying && horizontal(pad, pos) < 1.04 && pos.y > pad.y && pos.y < pad.y + 0.83
+      if (this.pressed && !wasPressed) {
+        this.cube.warp(pad.clone().add(V(0, CUBE_H + 0.06)))
+        this.cube.magnet(true)
+        this.sound.pick(true)
+        if (lift) this.say('Funnel online. Now think vertically.')
+        if (beam) this.say('Laser online. You can move both portals now.')
+      }
+    }
+    const lit = (!pad || this.pressed) && (!beam || this.portals.output('laser')?.face.id === 'target')
+    if (!cake && this.hud.powered !== lit) {
+      this.hud.powered = lit
+      this.hud.hint = false
+      this.sound.open()
+      if (lit && !lift) {
+        this.introAt = -1
+        this.say(this.info.solved)
+      }
+    }
+    const pos = this.player.pos
+    if (
+      !cake &&
+      lit &&
+      Math.abs(pos.x - exit.x) < 1.48 &&
+      pos.z < exit.z + 1.47 &&
+      Math.abs(exit.y + 0.9 - pos.y) < 1.7
+    )
+      this.finish()
+  }
+
+  private finish() {
+    if (this.finished) return
+    this.finished = true
+    this.events.complete()
+  }
+
+  step(dt: number) {
+    if (this.finished) return
+    this.time += dt
+    if (this.introAt >= 0 && this.time >= this.introAt) {
+      this.say(this.info.intro)
+      this.introAt = -1
+    }
+    this.move(dt)
+    this.physics.step(dt)
+    this.transfer()
+    this.recover(dt)
+    this.circuit()
+    const vel = this.player.vel
+    const speed = Math.min(1, Math.hypot(vel.x, vel.z) * 0.194)
+    this.walk = T.MathUtils.damp(this.walk, this.player.grounded ? speed : 0, 11, dt)
+    this.stepPhase += dt * 9.25 * this.walk
+    if (this.stepPhase - this.foot > Math.PI) {
+      this.foot = this.stepPhase
+      this.sound.step()
+    }
+  }
+
+  private status() {
+    const h = this.hud,
+      pos = this.player.pos
+    h.aim = !!this.portals.aim(this.camera.position, this.camera.getWorldDirection(V())).gate
+    h.portals = this.portals.bits
+    h.prompt = ''
+    if (this.atTerminal()) h.prompt = 'Open portfolio file'
+    else if (h.carrying) h.prompt = this.canPlace() ? 'Place cube' : 'Drop cube'
+    else if (this.canPick()) h.prompt = 'Pick up cube'
+    else if (this.level.cake && horizontal(pos, this.level.cake) < 3.35) h.prompt = 'Take a slice'
+    if (this.time > this.noticeUntil) h.notice = ''
+    if (this.time > this.captionUntil) h.caption = ''
+    h.objective = this.info.objective
+    if (this.level.index === 0 && this.level.gap) {
+      const farEdge = this.level.gap[0]
+      const farGates = this.portals.gates.filter((gate) => gate && gate.center.z < farEdge)
+      if (pos.z < farEdge && this.cube && this.cube.pos.z < farEdge) {
+        h.objective = 'Drop the cube on the red switch.'
+      } else if (!this.portals.linked || farGates.length !== 1) {
+        h.objective = 'Link white panels on opposite sides of the gap.'
+      }
+    }
+    if (this.level.index === 2 && this.bridgeX !== null)
+      h.objective = 'Carry the cube across the light bridge to the switch.'
+    if (this.level.index === 4 && this.pressed) h.objective = 'Relink the portals to route the laser.'
+    if (h.powered) {
+      h.objective = 'Exit unlocked. Walk through the door.'
+      if (this.level.lift && this.level.gap && pos.z > this.level.gap[0]) {
+        h.objective = this.portals.output('cap')?.face.id === 'gallery'
+          ? 'Step into the funnel and ride it up.'
+          : 'Link the ceiling above the funnel to the high wall.'
+      }
+    }
+    const key = JSON.stringify(h)
+    if (key !== this.lastHud) {
+      this.events.hud({ ...h })
+      this.lastHud = key
+    }
+  }
+  render(renderer: T.WebGLRenderer, aspect: number, dt: number, low: boolean) {
+    const t = this.time
+    this.view()
+    this.camera.aspect = aspect
+    this.camera.fov = aspect < 1 ? Math.min(98, 67 + 60 * (1 - aspect)) : 67
+    this.camera.updateProjectionMatrix()
+    this.status()
+    this.architecture.update(t, this.portals.gates[0]?.center, this.portals.gates[1]?.center)
+    this.iris.update(t, this.camera.position, !!this.hud.caption)
+    this.devices.update(dt, this.pressed, this.hud.powered, this.cube?.pos)
+    this.dessert?.update(t)
+    this.pilot.update(
+      this.player.pos,
+      this.player.vel,
+      this.input.yaw,
+      this.input.pitch,
+      this.stepPhase,
+      this.walk,
+      this.player.grounded,
+      t,
+    )
+    this.energy.update(t, this.portals, this.pressed)
+    this.pulse.update(t)
+    this.portals.render(renderer, this.camera, t, low)
+    renderer.clear()
+    renderer.render(this.scene, this.camera)
+    this.gun.update(aspect, dt, this.stepPhase, this.walk, this.hud.carrying, t)
+    renderer.clearDepth()
+    renderer.render(this.gun.scene, this.gun.camera)
+  }
+  dispose() {
+    this.physics.dispose()
+    this.portals.dispose()
+    release(this.scene)
+  }
+}

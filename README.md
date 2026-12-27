@@ -1,78 +1,37 @@
-# Portal
+# YB Labs
 
-**Portal** is a web-based 3D portal application built using Three.js and Cannon.js, allowing users to experience physics-driven teleportation mechanics and 3D navigation through various environments. This project integrates physics simulations with real-time 3D rendering and user-controlled teleportation across different spaces.
+Yassir Benmoussa's portfolio and a first-person spatial puzzle game. The menu, CV, portfolio and settings work without launching WebGL. The game uses Three.js, Ammo.js (Bullet compiled to WebAssembly), and original procedural models.
 
-## Features
+## Run
 
-- **First-Person Controls:** Explore the 3D environment with intuitive first-person controls.
-- **Teleportation Mechanics:** Navigate through the portal system and teleport seamlessly to different locations.
-- **Physics Integration:** Realistic physics interactions using Cannon.js to simulate object movement, velocity, and teleportation effects.
-- **3D Model Loading:** Load and display 3D models using Three.js's GLTFLoader.
-  
-## Technologies Used
+Use Node.js 20.19 or newer and install dependencies with `npm ci`. Run `npm run dev` for development. Build with `npm run build` and serve the **whole** `dist/` directory over HTTP or HTTPS. The compiler inlines JS, CSS and the physics binary, but the PDF, art, maps and narration are separate local assets.
 
-- **Three.js:** A JavaScript library that makes WebGL easier to use for rendering 3D graphics.
-- **Cannon.js:** A lightweight 3D physics engine to simulate physics in the 3D environment.
-- **GLTFLoader:** For loading 3D models in GLTF format.
-  
-## Getting Started
+The game needs WebGL 2 and WebAssembly. To allow captured mouse movement in a sandboxed iframe, enable `allow-pointer-lock`. Dragging to look and the arrow keys also work without pointer lock. Fullscreen is optional. Sound starts after a user gesture. Iris uses the browser's English speech voices, with local audio files as a fallback. Credits are in `public/notices.txt`.
 
-### Prerequisites
+## Controls
 
-To run this project locally, ensure you have the following:
+| Action | Desktop | Touch |
+| --- | --- | --- |
+| Move | WASD | Left stick |
+| Look | Mouse, drag or arrow keys | Swipe the scene |
+| Blue / orange portal | Left / right mouse button or Q / F | Colored rings |
+| Jump | Space | Up arrow |
+| Carry, drop or use terminal | E | Hand |
+| Hint | H | Light bulb |
+| Restart | R | Pause menu |
+| Portfolio | P or a file terminal | Pause menu or a file terminal |
+| Pause | Escape | Pause icon |
 
-- Node.js (latest version recommended)
-- npm (Node Package Manager)
+White panels with corner markings accept portals. Progress is saved when a chamber is cleared. Saved progress and preferences use `yblabs.progress` and `yblabs.settings` in local storage. There is no account or server-side tracking.
 
-### Installation
+## Where to edit
 
-1. Clone the repository:
+- `src/content.ts` contains the portfolio copy, social links, chamber titles, dialogue and hints. Replace `public/Yassir-Benmoussa-CV.pdf` if the French CV changes. Keep the recorded dialogue in `public/voice` in sync with the script.
+- `src/App.tsx` owns the session and menu transitions. `src/ui` contains the artwork animation, portfolio, settings, controls and game HUD.
+- `src/game/Lab.ts` owns the fixed-step loop, input, resize and cleanup. `Chamber.ts` coordinates interaction, movement, room rules and completion.
+- `src/game/layout.ts` describes the collision solids, placement panels, and interactable positions. `physics.ts` owns Bullet native memory. `portals.ts` handles portal placement, projected grips, momentum and virtual cameras.
+- `architecture.ts`, `infrastructure.ts`, `actors.ts`, `devices.ts`, `energy.ts`, and `cake.ts` build and animate the world. `audio.ts` controls synthesized effects, ambient sound and speech.
 
-    ```bash
-    git clone https://github.com/kratos606/portal.git
-    cd portal
-    ```
+## Verification
 
-2. Install the required dependencies:
-
-    ```bash
-    npm install
-    ```
-
-3. Start the development server:
-
-    ```bash
-    npm run dev
-    ```
-
-4. Open your browser and go to `http://localhost:5173/` to view the portal application.
-
-### Usage
-
-- Use the keyboard and mouse to control your character’s movement through the 3D space.
-- Teleport by interacting with portals scattered throughout the environment.
-- Observe realistic physics behavior as objects move and interact within the scene.
-
-### Controls
-
-- **W/A/S/D or Arrow Keys:** Move around in the environment.
-- **Mouse:** Look around.
-- **Space:** Jump.
-- **Enter portal:** Teleport to another location.
-- **E:** To Pick up cube and drop it
-
-### Customization
-
-You can easily customize the project by adding your own 3D models, textures, and environments. Simply place the models in the `src/assets` folder and reference them in the scene files.
-
-### Contribution
-
-Contributions are welcome! Feel free to submit a pull request or open an issue if you find any bugs or have feature requests.
-
-### License
-
-This project is licensed under the MIT License - see the [LICENSE](./LICENSE) file for details.
-
----
-
-Let me know if you need further customization for the project!
+Run `npx tsc --noEmit` and `npm run build`. For the game regression test, install Chromium once with `npx playwright install chromium` (or `npx playwright install --with-deps chromium` on Linux), then run `node tests/playthrough.mjs`. The test runs an isolated Vite server and browser. It checks the UI and drives the physics simulation through all five chambers and the bonus room with deterministic inputs.

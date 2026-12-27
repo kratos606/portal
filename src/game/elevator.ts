@@ -127,7 +127,18 @@ export class Elevator {
       shininess: 35,
       side: T.BackSide,
     })
-    mesh(staticParts, new T.CylinderGeometry(2.68, 2.68, 30, 36, 1, true), shaftMat, 0, 5.5, ELEVATOR_Z_OFFSET)
+    // Split shaft cylinder vertically so doorway height (y = 0..3.9) has a wide open front arc (+Z)
+    // while upper and lower shaft sections remain full 360-degree cylinders.
+    mesh(staticParts, new T.CylinderGeometry(2.68, 2.68, 10, 36, 1, true), shaftMat, 0, -5, ELEVATOR_Z_OFFSET)
+    mesh(
+      staticParts,
+      new T.CylinderGeometry(2.68, 2.68, 3.9, 36, 1, true, 0.9, TAU - 1.8),
+      shaftMat,
+      0,
+      1.95,
+      ELEVATOR_Z_OFFSET,
+    )
+    mesh(staticParts, new T.CylinderGeometry(2.68, 2.68, 16.6, 36, 1, true), shaftMat, 0, 12.2, ELEVATOR_Z_OFFSET)
     for (let y = -4; y <= 18; y += 2.2) {
       if (y > -0.6 && y < 4.2) continue // Keep doorway level 100% unobstructed
       const r = ring(staticParts, y % 4.4 === 0 ? cyanGlow : midSteel, 2.58, 0.045, 0, y, ELEVATOR_Z_OFFSET)

@@ -211,12 +211,15 @@ export default function App() {
       if (e.pointerType === 'touch') setTouch(true)
     }
     const onVisibility = () => {
-      if (document.hidden) pause()
+      if (document.hidden && live.current) {
+        instance.current?.move(0, 0)
+      }
     }
     function onLockChange() {
-      const captured = document.pointerLockElement === canvas.current
-      setCaptured(captured)
-      if (!captured && live.current) pause()
+      const isCaptured = document.pointerLockElement === canvas.current
+      setCaptured(isCaptured)
+      // Do NOT force-pause when pointer lock drops while interacting with HUD buttons
+      // or switching focus; clicking anywhere on the canvas seamlessly re-locks the pointer!
     }
     window.addEventListener('pointerdown', onPointer)
     document.addEventListener('visibilitychange', onVisibility)

@@ -64,6 +64,17 @@ export class Chamber {
   private rideY = 0
   private rideStart = V()
   private fizzled = false
+  private thirdPerson = false
+  private health = 100
+  private damage = 0
+  private lastLaserAt = -10
+  private lastZapAt = -10
+  private lastLaserVoiceAt = -10
+  private lastGapVoiceAt = -10
+  private reconstructing = false
+  private reconstructTime = 0
+  private reconstructWarped = false
+  private reconstructReason = ''
   private hud: Hud = { ...initialHud }
   private lastHud = ''
 
@@ -128,6 +139,15 @@ export class Chamber {
     this.rideTime = 0
     this.rideY = 0
     this.fizzled = false
+    this.health = 100
+    this.damage = 0
+    this.lastLaserAt = -10
+    this.lastZapAt = -10
+    this.reconstructing = false
+    this.reconstructTime = 0
+    this.reconstructWarped = false
+    this.reconstructReason = ''
+    this.pilot.setThirdPerson(this.thirdPerson)
     this.entryElevator.reset()
     this.exitElevator?.reset()
     this.entryDoorBody.enable(true)
@@ -198,6 +218,27 @@ export class Chamber {
       const py = T.MathUtils.lerp(this.rideStart.y + 0.69, center.y + 1.61, blend)
       const vib = this.rideTime > 0.55 ? Math.sin(this.rideTime * 34) * 0.0035 : 0
       c.position.set(px, py + this.rideY + vib, pz)
+    } else if (this.thirdPerson) {
+      const eye = this.player.pos.clone().add(V(0, 0.72, 0))
+      const euler = new T.Euler(this.input.pitch, this.input.yaw, 0, 'YXZ')
+      const forward = V(0, 0, -1).applyEuler(euler).normalize()
+      const right = V(1, 0, 0).applyEuler(euler).normalize()
+      const desired = eye
+        .clone()
+        .addScaledVector(forward, -2.55)
+        .addScaledVector(right, 0.44)
+        .add(V(0, 0.22, 0))
+      const toCam = desired.clone().sub(eye)
+      let maxDist = toCam.length()
+      const ray = new T.Ray(eye, toCam.clone().normalize())
+      const hit = V()
+      for (const s of this.level.solids) {
+        if (ray.intersectBox(s.bounds, hit)) {
+          const d = hit.distanceTo(eye) - 0.24
+          if (d < maxDist) maxDist = Math.max(0.45, d)
+        }
+      }
+      c.position.copy(eye).addScaledVector(ray.direction, maxDist)
     } else {
       c.position.copy(this.player.pos)
       c.position.y += 0.69 + Math.sin(this.stepPhase * 2) * this.walk * 0.019
@@ -218,7 +259,7 @@ export class Chamber {
     )
   }
   private atTerminal() {
-    if (this.hud.carrying || horizontal(this.level.terminal, this.player.pos) >= 2.85 || this.player.pos.y >= 3)
+    if (this.hud.carrying || horizontal(this.level.terminal, this.player.pos) >= 3.65 || this.player.pos.y >= 3)
       return false
     const toScreen = this.level.terminal.clone().add(V(0, 1.61)).sub(this.camera.position).normalize()
     return this.camera.getWorldDirection(V()).dot(toScreen) > 0.45
@@ -254,7 +295,21 @@ export class Chamber {
     } else this.notify('Move closer to the cube')
   }
   command(key: Action) {
-    if (this.finished || this.riding || this.arriving) return
+    if (this.finished || this.riding || this.arriving || this.reconstructing) return
+    if (key === 'camera') {
+      this.thirdPerson = !this.thirdPerson
+      this.pilot.setThirdPerson(this.thirdPerson)
+      this.sound.select()
+      this.notify(this.thirdPerson ? 'Third-person view' : 'First-person view', 1.2)
+      return
+    }
+    if (key === 'scrollUp' || key === 'scrollDown') {
+      if (this.devices.terminal.isOpen() && horizontal(this.level.terminal, this.player.pos) < 4.5) {
+        this.devices.terminal.scroll(key === 'scrollDown' ? 220 : -220)
+        this.sound.hover()
+      }
+      return
+    }
     if (key === 'use') this.use()
     if (key === 'jump') this.jumpUntil = this.time + 0.16
     if (key === 'reset') this.reset()
@@ -272,6 +327,7 @@ export class Chamber {
       this.view()
       const { gate, point } = this.portals.aim(this.camera.position, this.camera.getWorldDirection(V()))
       this.gun.fire(index)
+      this.pilot.triggerFire(index)
       this.pulse.fire(this.camera, point, index, this.time)
       if (!gate || !this.portals.set(index, gate)) {
         this.sound.fail()
@@ -347,27 +403,65 @@ export class Chamber {
     if (this.cube && !this.hud.carrying && this.portals.cross(this.cube)) this.sound.transit()
   }
 
+  private startReconstruction(reason: 'laser' | 'gap') {
+    if (this.reconstructing) return
+    this.reconstructing = true
+    this.reconstructTime = 0
+    this.reconstructWarped = false
+    this.reconstructReason = reason === 'laser' ? 'THERMAL BEAM FATALITY' : 'CHAMBER HAZARD RECOVERY'
+    this.walk = 0
+    this.sound.reconstruct()
+    this.events.flash(reason === 'laser' ? '#ec4525' : '#0b1824')
+    if (reason === 'gap' && this.level.gap && this.time - this.lastGapVoiceAt > 7) {
+      this.lastGapVoiceAt = this.time
+      this.say('The gap is much too wide to clear by just jumping. Use the portal device.')
+    } else if (reason === 'laser') {
+      this.say('Reconstructing test subject. Try to stay intact this time.')
+    }
+  }
+
   private recover(dt: number) {
-    if (this.riding || this.arriving) return
+    if (this.riding || this.arriving || this.reconstructing) return
     this.cushion -= dt
     const pos = this.player.pos
     const inExitLock =
       !this.level.cake && pos.z < -Z + 0.2 && pos.z > -Z - 8.2 && Math.abs(pos.x - this.level.exit.x) < 3.2
     const inEntryLock = pos.z > Z - 0.2 && pos.z < Z + 8.2 && Math.abs(pos.x - this.level.entry.x) < 3.2
     const inLock = inExitLock || inEntryLock
-    const laser = this.cushion <= 0 && this.energy.touchesBeam(pos)
-    if (pos.y < -2.7 || (!inLock && (Math.abs(pos.x) > 11 || Math.abs(pos.z) > 12)) || pos.y > 11 || laser) {
-      const checkpoint = this.level.index === 4 && this.pressed
-      this.player.warp(checkpoint ? V(0, 3.55, -7.3) : V(this.level.entry.x, 0.92, Z - 1.5))
-      this.input.yaw = 0
-      this.input.pitch = 0
-      this.sound.fail()
-      this.projected = false
-      this.events.flash(laser ? '#ec4525' : '#121c21')
-      this.notify(laser ? 'Avoid the laser' : 'Returned to safe ground')
-      this.cushion = 1.2
-      if (this.hud.carrying && this.cube) this.cube.warp(this.player.pos.clone().add(V(0, 0.2, -1.68)))
+
+    // Non-one-hit laser damage system with red damage vignette & GLaDOS warning
+    const touchingLaser = this.cushion <= 0 && this.energy.touchesBeam(pos)
+    if (touchingLaser) {
+      this.lastLaserAt = this.time
+      this.health = Math.max(0, this.health - 55 * dt)
+      this.damage = Math.min(1, Math.max(this.damage + dt * 3.8, 1 - this.health / 100 + 0.28))
+      if (this.time - this.lastZapAt > 0.26) {
+        this.lastZapAt = this.time
+        this.sound.zap()
+      }
+      if (this.time - this.lastLaserVoiceAt > 7.5 && this.health > 15) {
+        this.lastLaserVoiceAt = this.time
+        this.say('Avoid the laser. Thermal discouragement beams are calibrated to be mildly fatal.')
+      }
+      this.notify('Thermal beam hazard — avoid the laser!', 0.6)
+      if (this.health <= 0) {
+        this.startReconstruction('laser')
+        return
+      }
+    } else {
+      if (this.time - this.lastLaserAt > 2.0 && this.health < 100) {
+        this.health = Math.min(100, this.health + 24 * dt)
+      }
+      const targetDmg = this.health < 100 ? (1 - this.health / 100) * 0.55 : 0
+      this.damage = T.MathUtils.damp(this.damage, targetDmg, 6, dt)
     }
+
+    // Falling into a gap or out of bounds triggers smooth reconstruction transition + gap voice line
+    if (pos.y < -2.7 || (!inLock && (Math.abs(pos.x) > 11 || Math.abs(pos.z) > 12)) || pos.y > 11) {
+      this.startReconstruction('gap')
+      return
+    }
+
     if (this.cube && this.level.cube) {
       const c = this.cube.pos
       if (c.y < -2.4 || Math.abs(c.x) > 10.2 || Math.abs(c.z) > 11.2 || c.y > 10.3) {
@@ -473,6 +567,25 @@ export class Chamber {
       }
       return
     }
+    if (this.reconstructing) {
+      this.reconstructTime += dt
+      if (!this.reconstructWarped && this.reconstructTime >= 0.72) {
+        this.reconstructWarped = true
+        const checkpoint = this.level.index === 4 && this.pressed
+        this.player.warp(checkpoint ? V(0, 3.55, -7.3) : V(this.level.entry.x, 0.92, Z - 1.5))
+        this.input.yaw = 0
+        this.input.pitch = 0
+        this.health = 100
+        this.damage = 0
+        this.projected = false
+        this.cushion = 1.4
+        if (this.hud.carrying && this.cube) this.cube.warp(this.player.pos.clone().add(V(0, 0.2, -1.68)))
+      }
+      if (this.reconstructTime >= 1.45) {
+        this.reconstructing = false
+      }
+      return
+    }
     if (this.riding) {
       this.input.step(dt)
       this.rideTime += dt
@@ -517,6 +630,15 @@ export class Chamber {
     }
     if (this.time > this.noticeUntil) h.notice = ''
     if (this.time > this.captionUntil) h.caption = ''
+    h.thirdPerson = this.thirdPerson
+    h.health = Math.round(this.health)
+    h.damage = Math.round(this.damage * 100) / 100
+    h.reconstructing = this.reconstructing
+    h.reconstructReason = this.reconstructReason
+    const nearTerm = horizontal(this.level.terminal, pos) < 4.2 && this.devices.terminal.isOpen()
+    h.terminalOpen = !inLift && !this.reconstructing && nearTerm
+    h.terminalCanUp = h.terminalOpen && this.devices.terminal.canScrollUp()
+    h.terminalCanDown = h.terminalOpen && this.devices.terminal.canScrollDown()
     h.objective = this.info.objective
     if (this.level.index === 0 && this.level.gap) {
       const farEdge = this.level.gap[0]
@@ -579,15 +701,19 @@ export class Chamber {
       this.walk,
       this.player.grounded,
       t,
+      dt,
+      this.hud.carrying,
     )
     this.energy.update(t, this.portals, this.pressed)
     this.pulse.update(t)
     this.portals.render(renderer, this.camera, t, low)
     renderer.clear()
     renderer.render(this.scene, this.camera)
-    this.gun.update(aspect, dt, this.stepPhase, this.walk, this.hud.carrying, t)
-    renderer.clearDepth()
-    renderer.render(this.gun.scene, this.gun.camera)
+    if (!this.thirdPerson) {
+      this.gun.update(aspect, dt, this.stepPhase, this.walk, this.hud.carrying, t)
+      renderer.clearDepth()
+      renderer.render(this.gun.scene, this.gun.camera)
+    }
   }
   dispose() {
     this.physics.dispose()

@@ -1,4 +1,14 @@
-export type Action = 'jump' | 'use' | 'hint' | 'blue' | 'orange' | 'reset'
+export type Action =
+  | 'jump'
+  | 'use'
+  | 'hint'
+  | 'blue'
+  | 'orange'
+  | 'reset'
+  | 'camera'
+  | 'scrollUp'
+  | 'scrollDown'
+
 export interface Hud {
   objective: string
   prompt: string
@@ -9,6 +19,14 @@ export interface Hud {
   aim: boolean
   portals: number
   hint: boolean
+  thirdPerson: boolean
+  health: number
+  damage: number
+  reconstructing: boolean
+  reconstructReason: string
+  terminalOpen: boolean
+  terminalCanUp: boolean
+  terminalCanDown: boolean
 }
 
 export const initialHud: Hud = {
@@ -21,6 +39,14 @@ export const initialHud: Hud = {
   aim: false,
   portals: 0,
   hint: false,
+  thirdPerson: false,
+  health: 100,
+  damage: 0,
+  reconstructing: false,
+  reconstructReason: '',
+  terminalOpen: false,
+  terminalCanUp: false,
+  terminalCanDown: false,
 }
 
 export interface GameEvents {

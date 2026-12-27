@@ -1,8 +1,10 @@
 import { useEffect, useState, type PointerEvent } from 'react'
 import {
   ArrowRight,
+  ArrowDown,
   ArrowUp,
   Check,
+  Eye,
   FolderOpen,
   Hand,
   Lightbulb,
@@ -131,6 +133,19 @@ export function GameHud({ hud, touch, game, level, captured, captions, pause }: 
         </div>
         <div className="hud-tools flex items-center">
           <button
+            title={hud.thirdPerson ? 'Switch to First-Person (V)' : 'Switch to Third-Person (V)'}
+            aria-label="Toggle camera view"
+            aria-pressed={hud.thirdPerson}
+            onClick={() => game.command('camera')}
+          >
+            <Eye size={16} />
+            {!touch && (
+              <>
+                <kbd>V</kbd> {hud.thirdPerson ? '3rd' : '1st'}
+              </>
+            )}
+          </button>
+          <button
             title={full ? 'Exit fullscreen' : 'Fullscreen'}
             aria-label={full ? 'Exit fullscreen' : 'Fullscreen'}
             aria-pressed={full}
@@ -175,6 +190,33 @@ export function GameHud({ hud, touch, game, level, captured, captions, pause }: 
           <circle cx="25" cy="25" r={hud.aim ? 2.6 : 1.8} fill="white" />
         </svg>
       </div>
+      {hud.damage > 0.02 && (
+        <div
+          className="damage-vignette"
+          aria-hidden="true"
+          style={{ opacity: Math.min(1, hud.damage) }}
+        />
+      )}
+      {hud.health < 99 && !hud.reconstructing && (
+        <div className="health-bar" role="status" aria-label={`Subject integrity ${hud.health}%`}>
+          <span>INTEGRITY</span>
+          <div className="health-track">
+            <i style={{ width: `${Math.max(0, hud.health)}%` }} />
+          </div>
+          <b>{hud.health}%</b>
+        </div>
+      )}
+      {hud.reconstructing && (
+        <div className="reconstruct-overlay" role="status">
+          <div className="reconstruct-box">
+            <div className="reconstruct-tag">{hud.reconstructReason || 'SUBJECT RECOVERY'}</div>
+            <h3>RECONSTRUCTING TEST SUBJECT</h3>
+            <div className="reconstruct-bar">
+              <i />
+            </div>
+          </div>
+        </div>
+      )}
       <div className="notices" aria-live="polite">
         {hud.notice && <div className="notification">{hud.notice}</div>}
         {hud.prompt && (
@@ -182,6 +224,26 @@ export function GameHud({ hud, touch, game, level, captured, captions, pause }: 
             {touch ? <Hand size={15} /> : <kbd>E</kbd>}
             {hud.prompt}
           </button>
+        )}
+        {hud.terminalOpen && (
+          <div className="terminal-scroll-controls">
+            <button
+              type="button"
+              className="scroll-btn"
+              disabled={!hud.terminalCanUp}
+              onClick={() => game.command('scrollUp')}
+            >
+              <ArrowUp size={15} /> Scroll Up
+            </button>
+            <button
+              type="button"
+              className="scroll-btn"
+              disabled={!hud.terminalCanDown}
+              onClick={() => game.command('scrollDown')}
+            >
+              <ArrowDown size={15} /> Scroll Down
+            </button>
+          </div>
         )}
       </div>
       {hud.hint ? (

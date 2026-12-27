@@ -39,20 +39,48 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   return cy
 }
 
+interface DocBlock {
+  kind: 'h1' | 'h2' | 'section' | 'body' | 'kv' | 'card' | 'divider'
+  title?: string
+  right?: string
+  body?: string
+  bullets?: string[]
+  key?: string
+  value?: string
+}
+
+function measureWrapped(ctx: CanvasRenderingContext2D, text: string, maxW: number, lineH: number): number {
+  const words = text.split(' ')
+  let line = ''
+  let lines = 0
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word
+    if (ctx.measureText(test).width > maxW && line) {
+      lines++
+      line = word
+    } else {
+      line = test
+    }
+  }
+  if (line) lines++
+  return lines * lineH
+}
+
 class TerminalScreen {
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly tex: T.CanvasTexture
-  private page = 0 // 0 = standby, 1..pages = open file pages
-  private readonly pages: number
+  private open = false
+  private scrollY = 0
+  private maxScroll = 0
+  private readonly blocks: DocBlock[]
 
   constructor(
     scene: T.Scene,
     p: Paints,
     private readonly layout: Layout,
   ) {
-    const tab = chambers[layout.index].tab
-    this.pages = tab === 2 ? 2 : 1 // Experience spans 2 crisp pages
+    this.blocks = this.buildDocument(layout.index)
 
     const { x, z } = layout.terminal
     const station = group(scene, x, 0, z)
@@ -82,15 +110,153 @@ class TerminalScreen {
     this.render()
   }
 
+  private buildDocument(index: number): DocBlock[] {
+    const info = chambers[index]
+    const out: DocBlock[] = [
+      { kind: 'h1', title: info.file.toUpperCase() },
+      { kind: 'body', body: info.note },
+      { kind: 'divider' },
+    ]
+
+    if (info.tab === 0) {
+      out.push(
+        { kind: 'section', title: 'ENGINEER PROFILE' },
+        { kind: 'kv', key: 'NAME', value: 'Yassir Benmoussa' },
+        { kind: 'kv', key: 'ROLE', value: 'Full-Stack, AI & 3D Web Engineer' },
+        { kind: 'kv', key: 'LOCATION', value: 'Temara, Morocco (Remote / Global)' },
+        { kind: 'kv', key: 'CURRENT', value: 'Full-Stack Developer @ ARDisplay' },
+        { kind: 'kv', key: 'SPECIALTY', value: 'Three.js / WebGL, Next.js, RAG & AI Agents' },
+        { kind: 'divider' },
+        { kind: 'section', title: 'ENGINEERING PHILOSOPHY' },
+        {
+          kind: 'body',
+          body: 'I build interactive 3D web experiences, production full-stack applications, and autonomous AI workflows. Every system is engineered for real-time responsiveness, clean architecture, and tangible user impact.',
+        },
+        { kind: 'divider' },
+        { kind: 'section', title: 'CORE HIGHLIGHTS' },
+        {
+          kind: 'card',
+          title: '3D & SPATIAL WEB',
+          right: 'Three.js / WebXR',
+          body: 'Custom GLSL shaders, stencil portal rendering, PBR material pipelines, physics engines (Ammo.js / Bullet), and browser-based 3D editors.',
+        },
+        {
+          kind: 'card',
+          title: 'APPLIED AI & AUTOMATION',
+          right: 'LLMs / RAG / TTS',
+          body: 'Multi-agent orchestration, document OCR & structured extraction, retrieval-augmented generation, and local neural TTS pipelines.',
+        },
+        {
+          kind: 'card',
+          title: 'EDUCATION & LANGUAGES',
+          right: 'EN / FR / AR',
+          body: 'Computer Science & Software Engineering background. Fluent in English, French, and Arabic — collaborating seamlessly with international teams.',
+        },
+      )
+    } else if (info.tab === 1) {
+      out.push({ kind: 'section', title: 'FEATURED ENGINEERING PROJECTS' })
+      for (const proj of projects) {
+        out.push({
+          kind: 'card',
+          title: proj.name.toUpperCase(),
+          right: proj.tools,
+          body: proj.description,
+        })
+      }
+      out.push(
+        { kind: 'divider' },
+        { kind: 'section', title: 'PORTAL PORTFOLIO ARCHITECTURE' },
+        {
+          kind: 'card',
+          title: 'YB LABS 3D ENGINE',
+          right: 'Three.js / Ammo.js / React',
+          body: 'Custom stencil-buffer recursive portal renderer, real-time rigid-body physics, PBR normal-mapped test chambers, articulated 3D character controller, and local Style-Bert-VITS2 voice synthesis.',
+        },
+      )
+    } else if (info.tab === 2) {
+      out.push({ kind: 'section', title: 'PROFESSIONAL EXPERIENCE TIMELINE' })
+      for (const exp of experience) {
+        out.push({
+          kind: 'card',
+          title: `${exp.company.toUpperCase()} — ${exp.title}`,
+          right: exp.dates,
+          bullets: exp.details,
+        })
+      }
+    } else if (info.tab === 3) {
+      out.push({ kind: 'section', title: 'TECHNICAL CAPABILITIES MATRIX' })
+      for (const [groupName, list] of skills) {
+        out.push({
+          kind: 'card',
+          title: groupName.toUpperCase(),
+          body: list,
+        })
+      }
+      out.push(
+        { kind: 'divider' },
+        { kind: 'section', title: 'PRODUCTION WORKFLOWS' },
+        {
+          kind: 'body',
+          body: 'CI/CD pipelines (GitHub Actions), Dockerized microservices, automated Playwright visual QA, TypeScript strict-mode codebases, and performance profiling for 60 FPS WebGL.',
+        },
+      )
+    } else {
+      out.push(
+        { kind: 'section', title: 'DIRECT COMMUNICATION CHANNELS' },
+        { kind: 'kv', key: 'EMAIL', value: contact.email },
+        { kind: 'kv', key: 'PHONE', value: contact.phone },
+        { kind: 'kv', key: 'GITHUB', value: 'github.com/kratos606' },
+        { kind: 'kv', key: 'LINKEDIN', value: 'linkedin.com/in/yassir-benmoussa' },
+        { kind: 'kv', key: 'LOCATION', value: 'Temara, Morocco (UTC+1)' },
+        { kind: 'divider' },
+        { kind: 'section', title: 'COLLABORATION & AVAILABILITY' },
+        {
+          kind: 'card',
+          title: 'OPEN FOR SELECT ROLES & PROJECTS',
+          right: 'ACTIVE',
+          body: 'Available for full-stack engineering roles, interactive 3D / WebGL product builds, AI agent platforms, and technical architecture consulting.',
+        },
+        {
+          kind: 'card',
+          title: 'DOWNLOADABLE RESUME',
+          right: 'PDF',
+          body: 'Press [P] at any time to open the full interactive Portfolio panel and download Yassir Benmoussa\'s complete CV.',
+        },
+      )
+    }
+
+    return out
+  }
+
   toggle() {
-    this.page = (this.page + 1) % (this.pages + 1)
+    this.open = !this.open
+    if (this.open) this.scrollY = 0
     this.render()
   }
 
+  scroll(delta: number) {
+    if (!this.open || this.maxScroll <= 0) return
+    const next = Math.max(0, Math.min(this.maxScroll, this.scrollY + delta))
+    if (next !== this.scrollY) {
+      this.scrollY = next
+      this.render()
+    }
+  }
+
+  isOpen() {
+    return this.open
+  }
+
+  canScrollUp() {
+    return this.open && this.scrollY > 2
+  }
+
+  canScrollDown() {
+    return this.open && this.scrollY < this.maxScroll - 2
+  }
+
   prompt() {
-    if (this.page === 0) return 'Open file on screen'
-    if (this.page < this.pages) return `Next page (${this.page + 1}/${this.pages})`
-    return 'Close file'
+    return this.open ? 'Close file' : 'Open file on screen'
   }
 
   private render() {
@@ -100,13 +266,13 @@ class TerminalScreen {
     const info = chambers[this.layout.index]
     const tabName = tabs[info.tab].toUpperCase()
 
-    c.fillStyle = '#0c1319'
+    c.fillStyle = '#0b1218'
     c.fillRect(0, 0, W, H)
     c.lineWidth = 5
-    c.strokeStyle = this.page === 0 ? '#59626a' : '#3ec7e8'
+    c.strokeStyle = this.open ? '#3ec7e8' : '#59626a'
     c.strokeRect(24, 24, W - 48, H - 48)
 
-    if (this.page === 0) {
+    if (!this.open) {
       c.textAlign = 'left'
       c.fillStyle = '#c2cacf'
       c.font = '500 44px "IBM Plex Mono",monospace'
@@ -130,141 +296,203 @@ class TerminalScreen {
       c.fillStyle = '#7e93a1'
       c.font = '500 32px "IBM Plex Mono",monospace'
       c.fillText(info.file.toUpperCase(), W / 2, 920)
-    } else {
-      c.textAlign = 'left'
-
-      c.fillStyle = '#13202a'
-      c.fillRect(28, 28, W - 56, 98)
-      c.fillStyle = '#5ee6ff'
-      c.font = '600 34px "IBM Plex Mono",monospace'
-      c.fillText(`YB LABS // FILE ${number(this.layout.index + 1)}`, 58, 88)
-
-      c.textAlign = 'right'
-      c.fillStyle = '#ff982e'
-      c.font = '700 38px "Barlow Condensed",sans-serif'
-      const pageTag = this.pages > 1 ? `  [${this.page}/${this.pages}]` : ''
-      c.fillText(`${tabName}${pageTag}`, W - 58, 88)
-
-      c.fillStyle = '#ff982e'
-      c.fillRect(58, 126, 160, 5)
-      c.fillStyle = '#253847'
-      c.fillRect(218, 126, W - 276, 5)
-
-      c.textAlign = 'left'
-      let y = 186
-
-      if (this.page === 1) {
-        c.fillStyle = '#f4f8fa'
-        c.font = '700 54px "Barlow Condensed",sans-serif'
-        c.fillText(info.file.toUpperCase(), 58, y)
-        y += 44
-
-        c.fillStyle = '#b9ccd8'
-        c.font = '400 28px Barlow,sans-serif'
-        y = wrapText(c, info.note, 58, y, W - 116, 36) + 18
-
-        c.fillStyle = '#1d2d3a'
-        c.fillRect(58, y - 6, W - 116, 3)
-        y += 28
-      }
-
-      if (info.tab === 0) {
-        c.fillStyle = '#ff982e'
-        c.font = '600 28px "IBM Plex Mono",monospace'
-        c.fillText('ENGINEER PROFILE', 58, y)
-        y += 42
-        const facts = [
-          ['NAME', 'Yassir Benmoussa'],
-          ['ROLE', 'Full-Stack, AI & 3D Web Engineer'],
-          ['LOCATION', 'Morocco'],
-          ['FOCUS', 'Three.js / WebXR, Next.js, RAG & AI Agents'],
-          ['CURRENT', 'Full-Stack Developer @ ARDisplay'],
-        ]
-        for (const [k, v] of facts) {
-          c.fillStyle = '#6ecae0'
-          c.font = '600 25px "IBM Plex Mono",monospace'
-          c.fillText(k, 58, y)
-          c.fillStyle = '#eef5f8'
-          c.font = '500 29px Barlow,sans-serif'
-          c.fillText(v, 250, y)
-          y += 54
-        }
-      } else if (info.tab === 1) {
-        for (const proj of projects) {
-          c.fillStyle = '#5ee6ff'
-          c.font = '700 36px "Barlow Condensed",sans-serif'
-          c.fillText(proj.name.toUpperCase(), 58, y)
-          c.textAlign = 'right'
-          c.fillStyle = '#ff982e'
-          c.font = '500 23px "IBM Plex Mono",monospace'
-          c.fillText(proj.tools, W - 58, y - 2)
-          c.textAlign = 'left'
-          y += 34
-          c.fillStyle = '#cad8e2'
-          c.font = '400 25px Barlow,sans-serif'
-          y = wrapText(c, proj.description, 58, y, W - 116, 32) + 22
-        }
-      } else if (info.tab === 2) {
-        const slice = this.page === 1 ? experience.slice(0, 3) : experience.slice(3)
-        for (const exp of slice) {
-          c.fillStyle = '#5ee6ff'
-          c.font = '700 34px "Barlow Condensed",sans-serif'
-          c.fillText(`${exp.company.toUpperCase()} — ${exp.title}`, 58, y)
-          c.textAlign = 'right'
-          c.fillStyle = '#ff982e'
-          c.font = '500 22px "IBM Plex Mono",monospace'
-          c.fillText(exp.dates, W - 58, y - 2)
-          c.textAlign = 'left'
-          y += 34
-          c.fillStyle = '#cad8e2'
-          c.font = '400 24px Barlow,sans-serif'
-          const summary = exp.details[0]
-          y = wrapText(c, '• ' + summary, 58, y, W - 116, 31) + 22
-        }
-      } else if (info.tab === 3) {
-        for (const [groupName, list] of skills) {
-          c.fillStyle = '#ff982e'
-          c.font = '600 24px "IBM Plex Mono",monospace'
-          c.fillText(groupName.toUpperCase(), 58, y)
-          y += 32
-          c.fillStyle = '#e2edf4'
-          c.font = '400 25px Barlow,sans-serif'
-          y = wrapText(c, list, 58, y, W - 116, 31) + 14
-        }
-      } else {
-        c.fillStyle = '#ff982e'
-        c.font = '600 28px "IBM Plex Mono",monospace'
-        c.fillText('DIRECT CHANNELS', 58, y)
-        y += 48
-        const rows = [
-          ['EMAIL', contact.email],
-          ['PHONE', contact.phone],
-          ['GITHUB', 'github.com/kratos606'],
-          ['LINKEDIN', 'linkedin.com/in/yassir-benmoussa'],
-        ]
-        for (const [k, v] of rows) {
-          c.fillStyle = '#6ecae0'
-          c.font = '600 25px "IBM Plex Mono",monospace'
-          c.fillText(k, 58, y)
-          c.fillStyle = '#f1f7fa'
-          c.font = '500 29px Barlow,sans-serif'
-          c.fillText(v, 240, y)
-          y += 58
-        }
-      }
-
-      c.fillStyle = '#13202a'
-      c.fillRect(28, H - 96, W - 56, 68)
-      c.textAlign = 'left'
-      c.fillStyle = '#ff982e'
-      c.font = '600 26px "IBM Plex Mono",monospace'
-      const nextHint = this.page < this.pages ? '[E] NEXT PAGE' : '[E] CLOSE FILE'
-      c.fillText(nextHint, 58, H - 52)
-      c.textAlign = 'right'
-      c.fillStyle = '#8aa4b5'
-      c.font = '500 24px "IBM Plex Mono",monospace'
-      c.fillText('[P] FULL PORTFOLIO', W - 58, H - 52)
+      this.tex.needsUpdate = true
+      return
     }
+
+    // Header Bar
+    c.fillStyle = '#13202a'
+    c.fillRect(28, 28, W - 56, 98)
+    c.textAlign = 'left'
+    c.fillStyle = '#5ee6ff'
+    c.font = '600 32px "IBM Plex Mono",monospace'
+    c.fillText(`YB LABS // FILE ${number(this.layout.index + 1)}`, 56, 88)
+
+    c.textAlign = 'right'
+    c.fillStyle = '#ff982e'
+    c.font = '700 38px "Barlow Condensed",sans-serif'
+    c.fillText(tabName, W - 56, 88)
+
+    c.fillStyle = '#ff982e'
+    c.fillRect(56, 126, 160, 5)
+    c.fillStyle = '#253847'
+    c.fillRect(216, 126, W - 272, 5)
+
+    // Scrollable Viewport Geometry (leaving room on right for visible Aperture scrollbar!)
+    const viewTop = 148
+    const viewBottom = H - 108
+    const viewH = viewBottom - viewTop
+    const padL = 56
+    const trackX = W - 64
+    const trackW = 20
+    const contentW = trackX - padL - 26
+
+    // Measure total content height first
+    const measureTotal = () => {
+      let y = 18
+      for (const b of this.blocks) {
+        if (b.kind === 'h1') {
+          y += 62
+        } else if (b.kind === 'section') {
+          y += 42
+        } else if (b.kind === 'divider') {
+          y += 28
+        } else if (b.kind === 'body' && b.body) {
+          c.font = '400 26px Barlow,sans-serif'
+          y += measureWrapped(c, b.body, contentW, 35) + 14
+        } else if (b.kind === 'kv') {
+          y += 50
+        } else if (b.kind === 'card') {
+          let ch = 56
+          if (b.body) {
+            c.font = '400 24px Barlow,sans-serif'
+            ch += measureWrapped(c, b.body, contentW - 36, 33) + 12
+          }
+          if (b.bullets) {
+            c.font = '400 23px Barlow,sans-serif'
+            for (const line of b.bullets) {
+              ch += measureWrapped(c, '• ' + line, contentW - 36, 31) + 8
+            }
+            ch += 6
+          }
+          y += ch + 18
+        }
+      }
+      return y + 24
+    }
+
+    const totalH = measureTotal()
+    this.maxScroll = Math.max(0, totalH - viewH)
+    this.scrollY = Math.max(0, Math.min(this.maxScroll, this.scrollY))
+
+    // Clip to scrollable viewport
+    c.save()
+    c.beginPath()
+    c.rect(32, viewTop, trackX - 42, viewH)
+    c.clip()
+
+    c.textAlign = 'left'
+    let y = viewTop + 34 - this.scrollY
+
+    for (const b of this.blocks) {
+      if (b.kind === 'h1' && b.title) {
+        c.fillStyle = '#f4f8fa'
+        c.font = '700 50px "Barlow Condensed",sans-serif'
+        c.fillText(b.title, padL, y + 14)
+        y += 62
+      } else if (b.kind === 'section' && b.title) {
+        c.fillStyle = '#ff982e'
+        c.font = '600 26px "IBM Plex Mono",monospace'
+        c.fillText(b.title, padL, y + 8)
+        y += 42
+      } else if (b.kind === 'divider') {
+        c.fillStyle = '#1d303f'
+        c.fillRect(padL, y + 2, contentW, 3)
+        y += 28
+      } else if (b.kind === 'body' && b.body) {
+        c.fillStyle = '#bfd2de'
+        c.font = '400 26px Barlow,sans-serif'
+        y = wrapText(c, b.body, padL, y, contentW, 35) + 14
+      } else if (b.kind === 'kv' && b.key && b.value) {
+        c.fillStyle = '#111c25'
+        c.fillRect(padL, y - 26, contentW, 42)
+        c.fillStyle = '#5ee6ff'
+        c.font = '600 23px "IBM Plex Mono",monospace'
+        c.fillText(b.key, padL + 14, y + 2)
+        c.fillStyle = '#f2f7fa'
+        c.font = '500 26px Barlow,sans-serif'
+        c.fillText(b.value, padL + 205, y + 2)
+        y += 50
+      } else if (b.kind === 'card' && b.title) {
+        // Compute card height
+        let ch = 56
+        if (b.body) {
+          c.font = '400 24px Barlow,sans-serif'
+          ch += measureWrapped(c, b.body, contentW - 36, 33) + 12
+        }
+        if (b.bullets) {
+          c.font = '400 23px Barlow,sans-serif'
+          for (const line of b.bullets) {
+            ch += measureWrapped(c, '• ' + line, contentW - 36, 31) + 8
+          }
+          ch += 6
+        }
+
+        // Card background + cyan left accent bar
+        c.fillStyle = '#101b24'
+        c.fillRect(padL, y - 26, contentW, ch)
+        c.fillStyle = '#3ec7e8'
+        c.fillRect(padL, y - 26, 6, ch)
+
+        c.fillStyle = '#6ce8ff'
+        c.font = '700 31px "Barlow Condensed",sans-serif'
+        c.fillText(b.title, padL + 20, y + 8)
+
+        if (b.right) {
+          c.textAlign = 'right'
+          c.fillStyle = '#ff982e'
+          c.font = '500 20px "IBM Plex Mono",monospace'
+          c.fillText(b.right, padL + contentW - 16, y + 6)
+          c.textAlign = 'left'
+        }
+
+        let cy = y + 44
+        if (b.body) {
+          c.fillStyle = '#d3e1ea'
+          c.font = '400 24px Barlow,sans-serif'
+          cy = wrapText(c, b.body, padL + 20, cy, contentW - 36, 33) + 8
+        }
+        if (b.bullets) {
+          c.fillStyle = '#d3e1ea'
+          c.font = '400 23px Barlow,sans-serif'
+          for (const line of b.bullets) {
+            cy = wrapText(c, '• ' + line, padL + 20, cy, contentW - 36, 31) + 8
+          }
+        }
+        y += ch + 18
+      }
+    }
+    c.restore()
+
+    // Visible Aperture Scrollbar Track + Thumb on the right edge
+    const trackTop = viewTop + 8
+    const trackH = viewH - 16
+    c.fillStyle = '#162430'
+    c.fillRect(trackX, trackTop, trackW, trackH)
+    c.strokeStyle = '#294052'
+    c.lineWidth = 2
+    c.strokeRect(trackX, trackTop, trackW, trackH)
+
+    if (this.maxScroll > 0) {
+      const thumbH = Math.max(68, (viewH / totalH) * trackH)
+      const pct = this.scrollY / this.maxScroll
+      const thumbY = trackTop + pct * (trackH - thumbH)
+      c.fillStyle = '#ff982e'
+      c.fillRect(trackX + 3, thumbY + 3, trackW - 6, thumbH - 6)
+      // Subtle cyan grip lines on thumb
+      c.fillStyle = '#101b24'
+      const mid = thumbY + thumbH / 2
+      c.fillRect(trackX + 6, mid - 6, trackW - 12, 2)
+      c.fillRect(trackX + 6, mid, trackW - 12, 2)
+      c.fillRect(trackX + 6, mid + 6, trackW - 12, 2)
+    } else {
+      c.fillStyle = '#3ec7e8'
+      c.fillRect(trackX + 3, trackTop + 3, trackW - 6, trackH - 6)
+    }
+
+    // Footer Bar
+    c.fillStyle = '#13202a'
+    c.fillRect(28, H - 96, W - 56, 68)
+    c.textAlign = 'left'
+    c.fillStyle = '#ff982e'
+    c.font = '600 24px "IBM Plex Mono",monospace'
+    c.fillText('[E] CLOSE   [▲/▼] SCROLL', 56, H - 52)
+
+    c.textAlign = 'right'
+    c.fillStyle = '#8aa4b5'
+    c.font = '500 23px "IBM Plex Mono",monospace'
+    const pctText = this.maxScroll > 0 ? `${Math.round((this.scrollY / this.maxScroll) * 100)}%` : '100%'
+    c.fillText(`SCROLL ${pctText}  //  [P] PORTFOLIO`, W - 56, H - 52)
 
     this.tex.needsUpdate = true
   }

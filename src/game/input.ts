@@ -7,9 +7,14 @@ const actions: Record<string, Action> = {
   KeyR: 'reset',
   KeyQ: 'blue',
   KeyF: 'orange',
+  KeyV: 'camera',
   Space: 'jump',
   Digit1: 'blue',
   Digit2: 'orange',
+  PageUp: 'scrollUp',
+  PageDown: 'scrollDown',
+  BracketLeft: 'scrollUp',
+  BracketRight: 'scrollDown',
 }
 
 export class Input {
@@ -21,6 +26,7 @@ export class Input {
   readonly keys = new Set<string>()
   private events = new AbortController()
   private pointer: { id: number; x: number; y: number; distance: number } | null = null
+  private lastWheel = 0
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -32,7 +38,8 @@ export class Input {
       'keydown',
       (e) => {
         if (!this.enabled || e.metaKey || e.altKey || e.ctrlKey) return
-        if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
+        if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'PageUp' || e.code === 'PageDown')
+          e.preventDefault()
         this.keys.add(e.code)
         if (!e.repeat && actions[e.code]) command(actions[e.code])
       },
@@ -42,15 +49,41 @@ export class Input {
     window.addEventListener('blur', () => this.clear(), opts)
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), opts)
     canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.enabled) return
+        const now = performance.now()
+        if (now - this.lastWheel < 60) return
+        this.lastWheel = now
+        if (Math.abs(e.deltaY) > 4) command(e.deltaY > 0 ? 'scrollDown' : 'scrollUp')
+      },
+      { ...opts, passive: true },
+    )
+    canvas.addEventListener(
       'pointerdown',
       (e) => {
         if (!this.enabled || (e.button !== 0 && e.button !== 2)) return
         e.preventDefault()
         if (document.pointerLockElement === canvas) {
           command(e.button === 0 ? 'blue' : 'orange')
-        } else if (!this.pointer) {
-          this.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, distance: 0 }
-          canvas.setPointerCapture(e.pointerId)
+        } else {
+          // Seamlessly re-acquire pointer lock whenever the player clicks back into the game canvas
+          if (e.pointerType === 'mouse' && canvas.requestPointerLock) {
+            try {
+              const req = canvas.requestPointerLock() as unknown as Promise<void> | undefined
+              req?.catch?.(() => {})
+            } catch {
+              /* Drag-to-look fallback remains active if pointer lock is blocked. */
+            }
+          }
+          if (!this.pointer) {
+            this.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, distance: 0 }
+            try {
+              canvas.setPointerCapture(e.pointerId)
+            } catch {
+              /* Ignore capture errors when pointer lock takes over immediately. */
+            }
+          }
         }
       },
       opts,
@@ -66,7 +99,7 @@ export class Input {
       'pointermove',
       (e) => {
         const p = this.pointer
-        if (!p || !this.enabled || p.id !== e.pointerId) return
+        if (!p || !this.enabled || p.id !== e.pointerId || document.pointerLockElement === canvas) return
         const dx = e.clientX - p.x,
           dy = e.clientY - p.y
         p.x = e.clientX
@@ -80,7 +113,7 @@ export class Input {
       'pointerup',
       (e) => {
         if (this.pointer?.id !== e.pointerId) return
-        if (this.enabled && this.pointer.distance < 6 && e.pointerType !== 'touch')
+        if (this.enabled && this.pointer.distance < 6 && e.pointerType !== 'touch' && document.pointerLockElement !== canvas)
           command(e.button === 2 ? 'orange' : 'blue')
         this.pointer = null
       },

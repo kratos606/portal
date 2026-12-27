@@ -4,6 +4,9 @@ const recordings = new Map<string, string>([
   ['Iris online.', 'preview'],
   ['Funnel online. Now think vertically.', 'lift'],
   ['Laser online. You can move both portals now.', 'link'],
+  ['Avoid the laser. Thermal discouragement beams are calibrated to be mildly fatal.', 'laser'],
+  ['The gap is much too wide to clear by just jumping. Use the portal device.', 'gap'],
+  ['Reconstructing test subject. Try to stay intact this time.', 'reconstruct'],
 ])
 chambers.forEach((ch, i) => {
   for (const key of ['intro', 'hint', 'solved'] as const) recordings.set(ch[key], `${i}-${key}`)
@@ -153,6 +156,15 @@ export class Sound {
     this.air(2300, 210, 0.82, 0.26)
     this.tone(100, 42, 0.52, 0.15)
     this.select()
+  }
+  zap() {
+    this.tone(185, 72, 0.14, 0.17, 0, 'sawtooth')
+    this.tone(620, 210, 0.09, 0.08, 0.02, 'square')
+  }
+  reconstruct() {
+    this.tone(110, 260, 0.45, 0.14, 0, 'triangle')
+    this.tone(220, 520, 0.55, 0.1, 0.35, 'sine')
+    this.tone(520, 780, 0.35, 0.08, 0.78, 'sine')
   }
   elevator() {
     // Pneumatic door lock + smooth ascending hydraulic hum

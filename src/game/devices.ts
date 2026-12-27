@@ -16,43 +16,273 @@ import {
   type Paints,
 } from './graphics'
 import { FRONT, LEFT, RIGHT, UP, V, Z, type Layout } from './layout'
-import { tabs, chambers, number } from '../content'
+import { tabs, chambers, number, contact, projects, experience, skills } from '../content'
 
-function archive(scene: T.Scene, p: Paints, layout: Layout) {
-  const { x, z } = layout.terminal
-  const station = group(scene, x, 0, z)
-  station.rotation.y = Math.atan2(-x, layout.spawn.z - z)
-  box(station, p.edge, 1.39, 0.16, 0.89, 0, 0.08, 0, 0.064)
-  box(station, p.gray, 0.81, 1.23, 0.49, 0, 0.7, 0, 0.04)
-  box(station, p.rubber, 0.65, 0.54, 0.43, 0, 0.396, 0.086)
-  box(station, p.white, 1.48, 1.83, 0.398, 0, 1.51, 0, 0.06)
-  box(station, p.black, 1.35, 1.45, 0.171, 0, 1.585, 0.183, 0.04)
-  box(station, p.amber, 0.67, 0.038, 0.04, 0, 0.749, 0.203)
-  const display = ink(512, 530, (c) => {
-    c.fillStyle = '#0e151b'
-    c.fillRect(0, 0, 512, 530)
-    c.lineWidth = 3
-    c.strokeStyle = '#59626a'
-    c.strokeRect(20, 20, 472, 490)
-    c.fillStyle = '#c2cacf'
-    c.font = '500 29px "IBM Plex Mono",monospace'
-    c.fillText('YB LABS  /  FILE ' + number(layout.index + 1), 54, 78)
-    c.fillStyle = '#ff982e'
-    c.fillRect(193, 171, 112, 75)
-    c.fillRect(193, 154, 54, 27)
-    c.fillStyle = '#492e13'
-    c.fillRect(193, 179, 112, 5)
-    c.textAlign = 'center'
-    c.fillStyle = '#f3f6f8'
-    c.font = '700 72px "Barlow Condensed",sans-serif'
-    c.fillText(tabs[chambers[layout.index].tab].toUpperCase(), 256, 356)
-    c.fillStyle = '#ff982e'
-    c.font = '600 33px Barlow,sans-serif'
-    c.fillText('OPEN PORTFOLIO', 256, 445)
-  })
-  plate(station, display, 1.21, 1.254, 0, 1.58, 0.273)
-  batch(station)
-  plate(scene, haze(0x000000, 0.72, false), 2.31, 1.95, x, 0.01, z).rotation.x = -PI / 2
+function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lineH: number) {
+  const words = text.split(' ')
+  let line = ''
+  let cy = y
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word
+    if (ctx.measureText(test).width > maxW && line) {
+      ctx.fillText(line, x, cy)
+      line = word
+      cy += lineH
+    } else {
+      line = test
+    }
+  }
+  if (line) {
+    ctx.fillText(line, x, cy)
+    cy += lineH
+  }
+  return cy
+}
+
+class TerminalScreen {
+  private readonly canvas: HTMLCanvasElement
+  private readonly ctx: CanvasRenderingContext2D
+  private readonly tex: T.CanvasTexture
+  private page = 0 // 0 = standby, 1..pages = open file pages
+  private readonly pages: number
+
+  constructor(
+    scene: T.Scene,
+    p: Paints,
+    private readonly layout: Layout,
+  ) {
+    const tab = chambers[layout.index].tab
+    this.pages = tab === 2 ? 2 : 1 // Experience spans 2 crisp pages
+
+    const { x, z } = layout.terminal
+    const station = group(scene, x, 0, z)
+    station.rotation.y = Math.atan2(-x, layout.spawn.z - z)
+
+    const body = group(station)
+    box(body, p.edge, 1.48, 0.16, 0.89, 0, 0.08, 0, 0.064)
+    box(body, p.gray, 0.84, 1.23, 0.49, 0, 0.7, 0, 0.04)
+    box(body, p.rubber, 0.65, 0.54, 0.43, 0, 0.396, 0.086)
+    box(body, p.white, 1.62, 1.96, 0.398, 0, 1.54, 0, 0.06)
+    box(body, p.black, 1.48, 1.58, 0.171, 0, 1.615, 0.183, 0.04)
+    box(body, p.amber, 0.74, 0.038, 0.04, 0, 0.749, 0.203)
+    batch(body)
+
+    this.canvas = document.createElement('canvas')
+    this.canvas.width = 1024
+    this.canvas.height = 1088
+    this.ctx = this.canvas.getContext('2d')!
+    this.tex = new T.CanvasTexture(this.canvas)
+    this.tex.colorSpace = T.SRGBColorSpace
+    this.tex.anisotropy = 8
+
+    const mat = new T.MeshBasicMaterial({ map: this.tex, toneMapped: false })
+    plate(station, mat, 1.36, 1.44, 0, 1.615, 0.274)
+    plate(scene, haze(0x000000, 0.72, false), 2.31, 1.95, x, 0.01, z).rotation.x = -PI / 2
+
+    this.render()
+  }
+
+  toggle() {
+    this.page = (this.page + 1) % (this.pages + 1)
+    this.render()
+  }
+
+  prompt() {
+    if (this.page === 0) return 'Open file on screen'
+    if (this.page < this.pages) return `Next page (${this.page + 1}/${this.pages})`
+    return 'Close file'
+  }
+
+  private render() {
+    const c = this.ctx
+    const W = this.canvas.width
+    const H = this.canvas.height
+    const info = chambers[this.layout.index]
+    const tabName = tabs[info.tab].toUpperCase()
+
+    // Background & outer frame
+    c.fillStyle = '#0c1319'
+    c.fillRect(0, 0, W, H)
+    c.lineWidth = 5
+    c.strokeStyle = this.page === 0 ? '#59626a' : '#3ec7e8'
+    c.strokeRect(24, 24, W - 48, H - 48)
+
+    if (this.page === 0) {
+      // Standby view
+      c.textAlign = 'left'
+      c.fillStyle = '#c2cacf'
+      c.font = '500 44px "IBM Plex Mono",monospace'
+      c.fillText('YB LABS  /  FILE ' + number(this.layout.index + 1), 76, 120)
+
+      // Folder icon
+      c.fillStyle = '#ff982e'
+      c.fillRect(390, 326, 224, 150)
+      c.fillRect(390, 292, 108, 54)
+      c.fillStyle = '#492e13'
+      c.fillRect(390, 342, 224, 10)
+
+      c.textAlign = 'center'
+      c.fillStyle = '#f3f6f8'
+      c.font = '700 128px "Barlow Condensed",sans-serif'
+      c.fillText(tabName, W / 2, 680)
+
+      c.fillStyle = '#ff982e'
+      c.font = '600 50px Barlow,sans-serif'
+      c.fillText('PRESS [E] TO OPEN', W / 2, 830)
+
+      c.fillStyle = '#7e93a1'
+      c.font = '500 32px "IBM Plex Mono",monospace'
+      c.fillText(info.file.toUpperCase(), W / 2, 920)
+    } else {
+      // Open diegetic file view right on the in-world monitor
+      c.textAlign = 'left'
+
+      // Top header bar
+      c.fillStyle = '#13202a'
+      c.fillRect(28, 28, W - 56, 98)
+      c.fillStyle = '#5ee6ff'
+      c.font = '600 34px "IBM Plex Mono",monospace'
+      c.fillText(`YB LABS // FILE ${number(this.layout.index + 1)}`, 58, 88)
+
+      // Tab pill
+      c.textAlign = 'right'
+      c.fillStyle = '#ff982e'
+      c.font = '700 38px "Barlow Condensed",sans-serif'
+      const pageTag = this.pages > 1 ? `  [${this.page}/${this.pages}]` : ''
+      c.fillText(`${tabName}${pageTag}`, W - 58, 88)
+
+      // Accent divider
+      c.fillStyle = '#ff982e'
+      c.fillRect(58, 126, 160, 5)
+      c.fillStyle = '#253847'
+      c.fillRect(218, 126, W - 276, 5)
+
+      c.textAlign = 'left'
+      let y = 186
+
+      // File title + chamber note (shown on page 1)
+      if (this.page === 1) {
+        c.fillStyle = '#f4f8fa'
+        c.font = '700 54px "Barlow Condensed",sans-serif'
+        c.fillText(info.file.toUpperCase(), 58, y)
+        y += 44
+
+        c.fillStyle = '#b9ccd8'
+        c.font = '400 28px Barlow,sans-serif'
+        y = wrapText(c, info.note, 58, y, W - 116, 36) + 18
+
+        c.fillStyle = '#1d2d3a'
+        c.fillRect(58, y - 6, W - 116, 3)
+        y += 28
+      }
+
+      // Render section-specific content cleanly
+      if (info.tab === 0) {
+        // Profile
+        c.fillStyle = '#ff982e'
+        c.font = '600 28px "IBM Plex Mono",monospace'
+        c.fillText('ENGINEER PROFILE', 58, y)
+        y += 42
+        const facts = [
+          ['NAME', 'Yassir Benmoussa'],
+          ['ROLE', 'Full-Stack, AI & 3D Web Engineer'],
+          ['LOCATION', 'Morocco'],
+          ['FOCUS', 'Three.js / WebXR, Next.js, RAG & AI Agents'],
+          ['CURRENT', 'Full-Stack Developer @ ARDisplay'],
+        ]
+        for (const [k, v] of facts) {
+          c.fillStyle = '#6ecae0'
+          c.font = '600 25px "IBM Plex Mono",monospace'
+          c.fillText(k, 58, y)
+          c.fillStyle = '#eef5f8'
+          c.font = '500 29px Barlow,sans-serif'
+          c.fillText(v, 250, y)
+          y += 54
+        }
+      } else if (info.tab === 1) {
+        // Projects
+        for (const proj of projects) {
+          c.fillStyle = '#5ee6ff'
+          c.font = '700 36px "Barlow Condensed",sans-serif'
+          c.fillText(proj.name.toUpperCase(), 58, y)
+          c.textAlign = 'right'
+          c.fillStyle = '#ff982e'
+          c.font = '500 23px "IBM Plex Mono",monospace'
+          c.fillText(proj.tools, W - 58, y - 2)
+          c.textAlign = 'left'
+          y += 34
+          c.fillStyle = '#cad8e2'
+          c.font = '400 25px Barlow,sans-serif'
+          y = wrapText(c, proj.description, 58, y, W - 116, 32) + 22
+        }
+      } else if (info.tab === 2) {
+        // Experience (split across 2 crisp pages)
+        const slice = this.page === 1 ? experience.slice(0, 3) : experience.slice(3)
+        for (const exp of slice) {
+          c.fillStyle = '#5ee6ff'
+          c.font = '700 34px "Barlow Condensed",sans-serif'
+          c.fillText(`${exp.company.toUpperCase()} — ${exp.title}`, 58, y)
+          c.textAlign = 'right'
+          c.fillStyle = '#ff982e'
+          c.font = '500 22px "IBM Plex Mono",monospace'
+          c.fillText(exp.dates, W - 58, y - 2)
+          c.textAlign = 'left'
+          y += 34
+          c.fillStyle = '#cad8e2'
+          c.font = '400 24px Barlow,sans-serif'
+          const summary = exp.details[0]
+          y = wrapText(c, '• ' + summary, 58, y, W - 116, 31) + 22
+        }
+      } else if (info.tab === 3) {
+        // Skills
+        for (const [groupName, list] of skills) {
+          c.fillStyle = '#ff982e'
+          c.font = '600 24px "IBM Plex Mono",monospace'
+          c.fillText(groupName.toUpperCase(), 58, y)
+          y += 32
+          c.fillStyle = '#e2edf4'
+          c.font = '400 25px Barlow,sans-serif'
+          y = wrapText(c, list, 58, y, W - 116, 31) + 14
+        }
+      } else {
+        // Contact
+        c.fillStyle = '#ff982e'
+        c.font = '600 28px "IBM Plex Mono",monospace'
+        c.fillText('DIRECT CHANNELS', 58, y)
+        y += 48
+        const rows = [
+          ['EMAIL', contact.email],
+          ['PHONE', contact.phone],
+          ['GITHUB', 'github.com/kratos606'],
+          ['LINKEDIN', 'linkedin.com/in/yassir-benmoussa'],
+        ]
+        for (const [k, v] of rows) {
+          c.fillStyle = '#6ecae0'
+          c.font = '600 25px "IBM Plex Mono",monospace'
+          c.fillText(k, 58, y)
+          c.fillStyle = '#f1f7fa'
+          c.font = '500 29px Barlow,sans-serif'
+          c.fillText(v, 240, y)
+          y += 58
+        }
+      }
+
+      // Bottom footer bar
+      c.fillStyle = '#13202a'
+      c.fillRect(28, H - 96, W - 56, 68)
+      c.textAlign = 'left'
+      c.fillStyle = '#ff982e'
+      c.font = '600 26px "IBM Plex Mono",monospace'
+      const nextHint = this.page < this.pages ? '[E] NEXT PAGE' : '[E] CLOSE FILE'
+      c.fillText(nextHint, 58, H - 52)
+      c.textAlign = 'right'
+      c.fillStyle = '#8aa4b5'
+      c.font = '500 24px "IBM Plex Mono",monospace'
+      c.fillText('[P] FULL PORTFOLIO', W - 58, H - 52)
+    }
+
+    this.tex.needsUpdate = true
+  }
 }
 
 function cargo(scene: T.Scene, p: Paints) {
@@ -137,21 +367,35 @@ function exitSign() {
 function airlock(scene: T.Scene, p: Paints, pos: T.Vector3, signal: T.MeshBasicMaterial) {
   const frame = group(scene, pos.x, pos.y + 1.46, pos.z + 0.034)
   const portal = group(frame)
-  axle(portal, p.black, 2.051, 0.14, 0, 0, 0.06)
-  axle(portal, p.steel, 1.984, 0.17, 0, 0, 0.07)
-  axle(portal, p.rubber, 1.856, 0.18, 0, 0, 0.085)
-  const tunnel = ink(512, 512, (c) => {
-    const g = c.createRadialGradient(250, 235, 10, 256, 256, 255)
-    g.addColorStop(0, 'white')
-    g.addColorStop(0.59, '#f7ffff')
-    g.addColorStop(0.82, '#aec6d1')
-    g.addColorStop(1, '#34434c')
-    c.fillStyle = g
-    c.beginPath()
-    c.arc(256, 256, 255, 0, PI * 2)
-    c.fill()
-  })
-  plate(portal, tunnel, 3.51, 3.51, 0, 0, 0.18)
+
+  // Airtight rectangular-to-circular wall seal with hollow r=1.72 doorway opening
+  const wallMask = new T.Shape()
+  wallMask.moveTo(-1.75, -1.46)
+  wallMask.lineTo(1.75, -1.46)
+  wallMask.lineTo(1.75, 1.76)
+  wallMask.lineTo(-1.75, 1.76)
+  wallMask.closePath()
+  const hole = new T.Path()
+  hole.absarc(0, 0, 1.72, 0, PI * 2, true)
+  wallMask.holes.push(hole)
+  mesh(portal, new T.ShapeGeometry(wallMask, 48), p.edge, 0, 0, -0.02)
+
+  // Hollow circular airlock frame so the open doorway reveals the chamberlock & elevator behind it
+  mesh(portal, new T.RingGeometry(1.72, 2.12, 56), p.black, 0, 0, 0.11)
+  mesh(portal, new T.RingGeometry(1.74, 2.02, 56), p.steel, 0, 0, 0.14)
+  mesh(portal, new T.RingGeometry(1.72, 1.88, 56), p.rubber, 0, 0, 0.17)
+  const sleeve = mesh(portal, new T.CylinderGeometry(1.74, 1.74, 0.36, 48, 1, true), p.steel, 0, 0, 0.02)
+  sleeve.rotation.x = PI / 2
+  const innerSleeve = mesh(
+    portal,
+    new T.CylinderGeometry(1.73, 1.73, 0.36, 48, 1, true),
+    new T.MeshPhongMaterial({ color: 0x262f37, side: T.BackSide }),
+    0,
+    0,
+    0.02,
+  )
+  innerSleeve.rotation.x = PI / 2
+
   ring(portal, p.steel, 1.857, 0.072, 0, 0, 0.21)
   ring(portal, p.black, 1.756, 0.046, 0, 0, 0.226)
   for (let i = 0; i < 8; i++) {
@@ -186,6 +430,7 @@ function airlock(scene: T.Scene, p: Paints, pos: T.Vector3, signal: T.MeshBasicM
 
 export class Devices {
   readonly cube?: T.Group
+  readonly terminal: TerminalScreen
   private shadow?: T.Mesh
   private button?: T.Group
   private doors?: T.Group[]
@@ -200,7 +445,7 @@ export class Devices {
     private layout: Layout,
   ) {
     const { pad, exit, cube, lift, cake, beam } = layout
-    archive(scene, p, layout)
+    this.terminal = new TerminalScreen(scene, p, layout)
     if (cube) {
       this.cube = cargo(scene, p)
       this.shadow = plate(scene, haze(0x000000, 0.89, false), 2, 2)

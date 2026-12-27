@@ -3,7 +3,6 @@ import {
   PI,
   batch,
   box,
-  draw,
   drum,
   group,
   haze,
@@ -62,79 +61,6 @@ export function targetMark(ctx: CanvasRenderingContext2D) {
   ctx.fillRect(-6, -6, 12, 12)
 }
 
-function theGlass(
-  parent: T.Group,
-  p: Paints,
-  x: number,
-  y: number,
-  z: number,
-  w: number,
-  h: number,
-  angle: number,
-) {
-  const frame = group(parent, x, y, z)
-  frame.rotation.y = angle
-  box(frame, p.black, w + 0.6, h + 0.6, 0.24, 0, 0, 0.1)
-  const pano = draw(1024, 256, (c) => {
-    const wall = c.createLinearGradient(0, 0, 0, 256)
-    wall.addColorStop(0, '#0c1116')
-    wall.addColorStop(0.48, '#7592a1')
-    wall.addColorStop(0.75, '#394651')
-    wall.addColorStop(1, '#131c24')
-    c.fillStyle = wall
-    c.fillRect(0, 0, 1024, 256)
-    c.strokeStyle = '#374853'
-    c.lineWidth = 2
-    for (let i = 0; i < 9; i++) {
-      const x = 128 * i
-      c.strokeRect(x, 57, 128, 136)
-      c.beginPath()
-      c.moveTo(x, 57)
-      c.lineTo(x + (x - 512) * 0.36, -6)
-      c.stroke()
-      if (i % 2 === 1) {
-        c.shadowBlur = 16
-        c.shadowColor = '#c1f2ff'
-        c.fillStyle = '#dffaff'
-        c.fillRect(x - 64, 24, 161, 11)
-        c.shadowBlur = 0
-      }
-      c.fillStyle = '#1c2930'
-      c.fillRect(x + 18, 145, 82, 49)
-      c.fillRect(x + 57, 193, 5, 14)
-      c.fillStyle = '#0f1a21'
-      c.fillRect(x + 23, 149, 72, 39)
-      c.fillRect(x + 49, 204, 21, 5)
-      c.fillStyle = '#4b92a9'
-      for (let j = 0; j < 6; j++) c.fillRect(x + 27, 154 + j * 4, 16 + ((j * i * 17) % 37), 1.3)
-    }
-    c.fillStyle = '#0d131d'
-    c.fillRect(0, 207, 1024, 6)
-    for (let i = 0; i < 4; i++) {
-      c.fillStyle = '#17222c'
-      c.fillRect(244 * i + 119, 182, 63, 74)
-      c.fillStyle = '#a8d4f3'
-      c.fillRect(i * 264 + 25, 70, 13, 133)
-    }
-    c.fillStyle = '#aec6d719'
-    c.beginPath()
-    c.moveTo(230, 0)
-    c.lineTo(710, 0)
-    c.lineTo(555, 256)
-    c.lineTo(75, 256)
-    c.fill()
-    c.fillStyle = '#07171d77'
-    for (let i = 3; i < 256; i += 6) c.fillRect(0, i, 1024, 2)
-  })
-  plate(frame, new T.MeshBasicMaterial({ map: pano }), w, h, 0, 0, 0.23)
-  for (let i = 0; i <= 4; i++) box(frame, p.edge, 0.072, h, 0.16, w * (i / 4 - 0.5), 0, 0.29)
-  for (const sign of [-1, 1]) {
-    box(frame, p.gray, w + 0.48, 0.14, 0.53, 0, sign * (h / 2 + 0.09), 0.23)
-    box(frame, p.gray, 0.13, h, 0.5, (w / 2 + 0.07) * sign, 0, 0.23)
-  }
-  box(frame, p.lamp, w * 0.86, 0.057, 0.12, 0, -h / 2 - 0.22, 0.28)
-}
-
 // Bake cavity occlusion and pools of light into a subdivided surface. The cost
 // stays independent of the number of ceiling fixtures and virtual cameras.
 export class Architecture {
@@ -148,7 +74,7 @@ export class Architecture {
     scene.fog = new T.FogExp2(0x94aaba, 0.013)
     const root = group(scene)
     const trim = group(root)
-    const { index, gallery, gap, panels, solids } = layout
+    const { index, gallery, gap, panels, solids, exit, cake } = layout
     const dustColor = new T.Color(0xe2f1ff)
     const materials = new Map<T.Texture, T.ShaderMaterial>()
     function architecture(tex: T.Texture, gates: T.Vector3[]) {
@@ -203,6 +129,7 @@ export class Architecture {
       scale: number,
       gain = 1,
     ) => {
+      if (width <= 0.01 || height <= 0.01) return
       const density = tex === maps.steel ? 0.96 : tex === maps.floor ? 2.22 : 1.78
       const geo = new T.PlaneGeometry(
         width,
@@ -310,7 +237,22 @@ export class Architecture {
         1.32,
         0.75,
       )
-      surface(maps.steel, 2 * X, H, V(0, 5, Z * dir), dir < 0 ? FRONT : BACK, 1.33, 0.66)
+      if (dir < 0 && !cake) {
+        // Split the -Z back wall around the circular exit airlock doorway so the chamberlock is open
+        const doorHalfW = 1.65
+        const doorBot = exit.y
+        const doorTop = exit.y + 3.15
+        const leftW = exit.x - doorHalfW - -X
+        const rightW = X - (exit.x + doorHalfW)
+        surface(maps.steel, leftW, H, V(-X + leftW / 2, H / 2, -Z), FRONT, 1.33, 0.66)
+        surface(maps.steel, rightW, H, V(exit.x + doorHalfW + rightW / 2, H / 2, -Z), FRONT, 1.33, 0.66)
+        surface(maps.steel, doorHalfW * 2, H - doorTop, V(exit.x, (doorTop + H) / 2, -Z), FRONT, 1.33, 0.66)
+        if (doorBot > 0) {
+          surface(maps.steel, doorHalfW * 2, doorBot, V(exit.x, doorBot / 2, -Z), FRONT, 1.33, 0.66)
+        }
+      } else {
+        surface(maps.steel, 2 * X, H, V(0, 5, Z * dir), dir < 0 ? FRONT : BACK, 1.33, 0.66)
+      }
       for (const end of [-1, 1]) {
         const x = dir * (X - 0.39),
           z = end * (Z - 0.39)
@@ -333,7 +275,7 @@ export class Architecture {
     }
 
     surface(maps.steel, 20, 22, V(0, H, 0), DOWN, 1.34)
-    if (!layout.cake) {
+    if (!cake) {
       const top = 4.55 + gallery
       const size = Math.min(4.45, H - top)
       surface(maps.panel, 9.8, size, V(4.5, top + size / 2, -Z + 0.014), FRONT, 2.2, 0.91)
@@ -345,11 +287,7 @@ export class Architecture {
         const signH = Math.min(3.08, size * 0.92)
         plate(trim, signMaterial(index), signH * 1.5, signH, 4.55, top + size / 2, -Z + 0.049)
       }
-      theGlass(trim, p, -5.08, Math.min(6.57 + gallery, 8.4), -Z, 8.2, 2.05, 0)
     }
-    theGlass(trim, p, 6.05, 6.4, Z, 5.95, 2.27, PI)
-    theGlass(trim, p, -X, 6.43, 1.5, 9.2, 2.65, PI / 2)
-    theGlass(trim, p, X, 6.43, -4.05, 8.8, 2.5, -PI / 2)
 
     const marker = ink(256, 256, targetMark)
     for (const face of panels) {

@@ -209,15 +209,6 @@ export class Infrastructure {
           for (let i = 0; i < 4; i++) drum(detail, p.black, 0.256, 0.12, x, 2.08 - i * 1.4, -2.42)
         }
     }
-    if (index === 5) {
-      for (const s of [-1, 1]) {
-        for (let j = 0; j < 6; j++) {
-          const [x, y, z] = [s * (8.34 + j * 0.09), 8.71 - 1.28 * j, 2.6]
-          box(detail, p.edge, 0.481, 0.74, 0.98, x, y, z)
-          box(detail, j % 2 === 0 ? p.amber : p.blue, 0.52, 0.47, 0.73, x, y, z)
-        }
-      }
-    }
     batch(detail)
   }
   update(time: number) {

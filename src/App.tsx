@@ -105,13 +105,23 @@ export default function App() {
 
   function complete() {
     if (!live.current) return
-    stop()
-    const next = Math.min(lastTest, current.current + 1)
+    const nextIndex = Math.min(lastTest, current.current + 1)
     setProgress((previous) => {
-      const unlocked = Math.max(previous, next)
+      const unlocked = Math.max(previous, nextIndex)
       save('progress', unlocked)
       return unlocked
     })
+    // Seamless elevator transition directly into the next chamber (no Next Level popup)
+    if (current.current < lastTest && instance.current) {
+      audio.quiet()
+      current.current = nextIndex
+      setLevel(nextIndex)
+      setHud(initialHud)
+      instance.current.begin(nextIndex)
+      return
+    }
+    // Final cake chamber completion
+    stop()
     setMode('cleared')
     audio.pass()
     if (current.current === lastTest) audio.speak(chambers[lastTest].solved)

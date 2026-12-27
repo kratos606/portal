@@ -81,7 +81,27 @@ export function makeLayout(index: number) {
   } else field(-Z, Z, 0)
   block('wall', V(-X - 0.25, 2, 0), V(0.5, 16, 2 * Z))
   block('wall', V(X + 0.25, 2, 0), V(0.5, 16, 2 * Z))
-  block('wall', V(0, H / 2, -Z - 0.25), V(X * 2, H, 0.5))
+  if (cake) {
+    block('wall', V(0, H / 2, -Z - 0.25), V(X * 2, H, 0.5))
+  } else {
+    // Split -Z wall around the exit doorway so the player can walk into the chamberlock elevator
+    const doorHalfW = 1.65
+    const doorBot = exit.y
+    const doorTop = exit.y + 3.15
+    const leftW = exit.x - doorHalfW - -X
+    const rightW = X - (exit.x + doorHalfW)
+    if (leftW > 0.05) block('wall', V(-X + leftW / 2, H / 2, -Z - 0.25), V(leftW, H, 0.5))
+    if (rightW > 0.05) block('wall', V(exit.x + doorHalfW + rightW / 2, H / 2, -Z - 0.25), V(rightW, H, 0.5))
+    if (H - doorTop > 0.05) block('wall', V(exit.x, (doorTop + H) / 2, -Z - 0.25), V(doorHalfW * 2, H - doorTop, 0.5))
+    if (doorBot > 0.05) block('wall', V(exit.x, doorBot / 2, -Z - 0.25), V(doorHalfW * 2, doorBot, 0.5))
+
+    // Chamberlock & elevator floor, side walls, back wall, and ceiling
+    block('wall', V(exit.x, exit.y - 0.25, -Z - 3.7), V(5.4, 0.5, 7.6))
+    block('wall', V(exit.x - 2.2, exit.y + 2.0, -Z - 3.6), V(0.4, 4.2, 7.4))
+    block('wall', V(exit.x + 2.2, exit.y + 2.0, -Z - 3.6), V(0.4, 4.2, 7.4))
+    block('wall', V(exit.x, exit.y + 2.0, -Z - 6.75), V(4.8, 4.2, 0.5))
+    block('wall', V(exit.x, exit.y + 4.1, -Z - 3.6), V(5.2, 0.4, 7.4))
+  }
   block('wall', V(0, H / 2, Z + 0.25), V(X * 2, H, 0.5))
   block('wall', V(0, H + 0.25, 0), V(X * 2, 0.5, Z * 2))
 

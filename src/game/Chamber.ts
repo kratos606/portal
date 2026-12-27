@@ -13,6 +13,7 @@ import { Iris, Pilot, Projector } from './actors'
 import { Devices } from './devices'
 import { Discharge, Energy } from './energy'
 import { Dessert } from './cake'
+import { Elevator } from './elevator'
 
 const horizontal = (a: T.Vector3, b: T.Vector3) => Math.hypot(a.x - b.x, a.z - b.z)
 const gateColors = ['#1c9bff', '#ff9227']
@@ -29,6 +30,8 @@ export class Chamber {
   private readonly info: (typeof chambers)[number]
   private readonly architecture: Architecture
   private readonly devices: Devices
+  private readonly elevator?: Elevator
+  private readonly exitDoorBody?: Body
   private readonly iris: Iris
   private readonly pilot: Pilot
   private readonly pulse: Discharge
@@ -48,6 +51,11 @@ export class Chamber {
   private pressed = false
   private projected = false
   private finished = false
+  private riding = false
+  private rideTime = 0
+  private rideY = 0
+  private rideStart = V()
+  private fizzled = false
   private hud: Hud = { ...initialHud }
   private lastHud = ''
 
@@ -66,6 +74,10 @@ export class Chamber {
     const l = this.level
     for (const s of l.solids) this.physics.solid(s.center, s.size)
     if (l.pad) this.physics.solid(l.pad.clone().add(V(0, 0.024)), V(1.91, 0.055, 1.91))
+    if (!l.cake) {
+      // Dynamic doorway blocker: solid while exit is locked, disabled when unlocked
+      this.exitDoorBody = this.physics.solid(l.exit.clone().add(V(0, 1.6, 0.05)), V(3.4, 3.2, 0.4))
+    }
     if (index === 2) {
       this.bridge = this.physics.solid(V(0, -0.12), V(2.6, 0.29, 2 * Z))
       this.bridge.enable(false)
@@ -76,6 +88,7 @@ export class Chamber {
     this.architecture = new Architecture(this.scene, l, maps, p)
     this.portals = new Portals(l, this.scene)
     this.devices = new Devices(this.scene, p, l)
+    if (!l.cake) this.elevator = new Elevator(this.scene, p, l)
     this.energy = new Energy(this.scene, p, l)
     this.pulse = new Discharge(this.scene)
     this.iris = new Iris(
@@ -94,6 +107,12 @@ export class Chamber {
     this.projected = false
     this.pulse.clear()
     this.finished = false
+    this.riding = false
+    this.rideTime = 0
+    this.rideY = 0
+    this.fizzled = false
+    this.elevator?.reset()
+    this.exitDoorBody?.enable(true)
     this.player.warp(this.level.spawn)
     this.player.cooldown = 0.2
     if (this.cube && this.level.cube) {
@@ -148,8 +167,17 @@ export class Chamber {
   }
   private view() {
     const c = this.camera
-    c.position.copy(this.player.pos)
-    c.position.y += 0.69 + Math.sin(this.stepPhase * 2) * this.walk * 0.019
+    if (this.riding && this.elevator) {
+      const center = this.elevator.center
+      const blend = Math.min(1, this.rideTime / 0.55)
+      const px = T.MathUtils.lerp(this.rideStart.x, center.x, blend)
+      const pz = T.MathUtils.lerp(this.rideStart.z, center.z, blend)
+      const vib = this.rideTime > 0.55 ? Math.sin(this.rideTime * 34) * 0.0035 : 0
+      c.position.set(px, center.y + 1.08 + this.rideY + vib, pz)
+    } else {
+      c.position.copy(this.player.pos)
+      c.position.y += 0.69 + Math.sin(this.stepPhase * 2) * this.walk * 0.019
+    }
     c.rotation.set(this.input.pitch, this.input.yaw, 0, 'YXZ')
     c.updateMatrixWorld()
   }
@@ -176,16 +204,16 @@ export class Chamber {
     )
   }
   private atTerminal() {
-    if (this.hud.carrying || horizontal(this.level.terminal, this.player.pos) >= 2.68 || this.player.pos.y >= 3)
+    if (this.hud.carrying || horizontal(this.level.terminal, this.player.pos) >= 2.85 || this.player.pos.y >= 3)
       return false
-    const toScreen = this.level.terminal.clone().add(V(0, 1.58)).sub(this.camera.position).normalize()
-    return this.camera.getWorldDirection(V()).dot(toScreen) > 0.48
+    const toScreen = this.level.terminal.clone().add(V(0, 1.61)).sub(this.camera.position).normalize()
+    return this.camera.getWorldDirection(V()).dot(toScreen) > 0.45
   }
   private use() {
     this.view()
     if (this.atTerminal()) {
       this.sound.select()
-      this.events.file(this.info.tab)
+      this.devices.terminal.toggle()
       return
     }
     if (this.level.cake) {
@@ -217,7 +245,7 @@ export class Chamber {
     } else this.notify('Move closer to the cube')
   }
   command(key: Action) {
-    if (this.finished) return
+    if (this.finished || this.riding) return
     if (key === 'use') this.use()
     if (key === 'jump') this.jumpUntil = this.time + 0.16
     if (key === 'reset') this.reset()
@@ -311,10 +339,12 @@ export class Chamber {
   }
 
   private recover(dt: number) {
+    if (this.riding) return
     this.cushion -= dt
     const pos = this.player.pos
+    const inLock = !this.level.cake && pos.z < -Z + 0.2 && pos.z > -Z - 8.2 && Math.abs(pos.x - this.level.exit.x) < 3.2
     const laser = this.cushion <= 0 && this.energy.touchesBeam(pos)
-    if (pos.y < -2.7 || Math.abs(pos.x) > 11 || Math.abs(pos.z) > 12 || pos.y > 11 || laser) {
+    if (pos.y < -2.7 || (!inLock && (Math.abs(pos.x) > 11 || Math.abs(pos.z) > 12)) || pos.y > 11 || laser) {
       const checkpoint = this.level.index === 4 && this.pressed
       this.player.warp(checkpoint ? V(0, 3.55, -7.3) : this.level.spawn)
       this.input.yaw = 0
@@ -355,21 +385,37 @@ export class Chamber {
     if (!cake && this.hud.powered !== lit) {
       this.hud.powered = lit
       this.hud.hint = false
+      this.exitDoorBody?.enable(!lit)
       this.sound.open()
       if (lit && !lift) {
         this.introAt = -1
         this.say(this.info.solved)
       }
     }
-    const pos = this.player.pos
-    if (
-      !cake &&
-      lit &&
-      Math.abs(pos.x - exit.x) < 1.48 &&
-      pos.z < exit.z + 1.47 &&
-      Math.abs(exit.y + 0.9 - pos.y) < 1.7
-    )
-      this.finish()
+
+    if (!cake && lit && this.elevator && !this.riding) {
+      const pos = this.player.pos
+      // Passing through the Emancipation Grill fizzles active portals just like Portal
+      if (!this.fizzled && pos.z < exit.z - 1.15 && Math.abs(pos.x - exit.x) < 2.2) {
+        this.fizzled = true
+        if (this.portals.bits) {
+          this.portals.reset()
+          this.setBridge()
+          this.sound.fail()
+          this.events.flash('#5ae4ff')
+        }
+      }
+      // Stepping inside the circular elevator cab starts the ride to the next chamber
+      if (horizontal(pos, this.elevator.center) < 1.38 && Math.abs(pos.y - exit.y) < 2.2) {
+        this.riding = true
+        this.rideTime = 0
+        this.rideStart.copy(pos)
+        this.walk = 0
+        this.hud.prompt = ''
+        this.hud.objective = 'Ascending to next chamber...'
+        this.sound.elevator()
+      }
+    }
   }
 
   private finish() {
@@ -384,6 +430,17 @@ export class Chamber {
     if (this.introAt >= 0 && this.time >= this.introAt) {
       this.say(this.info.intro)
       this.introAt = -1
+    }
+    if (this.riding) {
+      this.input.step(dt)
+      this.rideTime += dt
+      if (this.rideTime >= 2.25 && this.rideTime - dt < 2.25) {
+        this.events.flash('#0a1016')
+      }
+      if (this.rideTime >= 2.45) {
+        this.finish()
+      }
+      return
     }
     this.move(dt)
     this.physics.step(dt)
@@ -403,13 +460,15 @@ export class Chamber {
   private status() {
     const h = this.hud,
       pos = this.player.pos
-    h.aim = !!this.portals.aim(this.camera.position, this.camera.getWorldDirection(V())).gate
+    h.aim = !this.riding && !!this.portals.aim(this.camera.position, this.camera.getWorldDirection(V())).gate
     h.portals = this.portals.bits
     h.prompt = ''
-    if (this.atTerminal()) h.prompt = 'Open portfolio file'
-    else if (h.carrying) h.prompt = this.canPlace() ? 'Place cube' : 'Drop cube'
-    else if (this.canPick()) h.prompt = 'Pick up cube'
-    else if (this.level.cake && horizontal(pos, this.level.cake) < 3.35) h.prompt = 'Take a slice'
+    if (!this.riding) {
+      if (this.atTerminal()) h.prompt = this.devices.terminal.prompt()
+      else if (h.carrying) h.prompt = this.canPlace() ? 'Place cube' : 'Drop cube'
+      else if (this.canPick()) h.prompt = 'Pick up cube'
+      else if (this.level.cake && horizontal(pos, this.level.cake) < 3.35) h.prompt = 'Take a slice'
+    }
     if (this.time > this.noticeUntil) h.notice = ''
     if (this.time > this.captionUntil) h.caption = ''
     h.objective = this.info.objective
@@ -425,12 +484,15 @@ export class Chamber {
     if (this.level.index === 2 && this.bridgeX !== null)
       h.objective = 'Carry the cube across the light bridge to the switch.'
     if (this.level.index === 4 && this.pressed) h.objective = 'Relink the portals to route the laser.'
-    if (h.powered) {
-      h.objective = 'Exit unlocked. Walk through the door.'
+    if (this.riding) {
+      h.objective = 'Riding chamberlock elevator...'
+    } else if (h.powered) {
+      h.objective = 'Exit unlocked. Walk into the elevator.'
       if (this.level.lift && this.level.gap && pos.z > this.level.gap[0]) {
-        h.objective = this.portals.output('cap')?.face.id === 'gallery'
-          ? 'Step into the funnel and ride it up.'
-          : 'Link the ceiling above the funnel to the high wall.'
+        h.objective =
+          this.portals.output('cap')?.face.id === 'gallery'
+            ? 'Step into the funnel and ride it up.'
+            : 'Link the ceiling above the funnel to the high wall.'
       }
     }
     const key = JSON.stringify(h)
@@ -441,6 +503,9 @@ export class Chamber {
   }
   render(renderer: T.WebGLRenderer, aspect: number, dt: number, low: boolean) {
     const t = this.time
+    if (this.elevator) {
+      this.rideY = this.elevator.update(dt, t, this.riding, this.rideTime)
+    }
     this.view()
     this.camera.aspect = aspect
     this.camera.fov = aspect < 1 ? Math.min(98, 67 + 60 * (1 - aspect)) : 67

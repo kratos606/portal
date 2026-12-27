@@ -154,6 +154,13 @@ export class Sound {
     this.tone(100, 42, 0.52, 0.15)
     this.select()
   }
+  elevator() {
+    // Pneumatic door lock + smooth ascending hydraulic hum
+    this.air(1400, 180, 0.55, 0.24)
+    this.tone(72, 138, 1.85, 0.18, 0.45, 'triangle')
+    this.tone(144, 276, 1.85, 0.08, 0.45, 'sine')
+    this.tone(520, 780, 0.35, 0.08, 0.12, 'sine')
+  }
   pass() {
     ;[330, 494, 660, 784, 988].forEach((hz, i) => this.tone(hz, hz, 0.78, 0.11, i * 0.105))
   }

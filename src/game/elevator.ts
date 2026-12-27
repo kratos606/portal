@@ -243,7 +243,6 @@ export class Elevator {
       box(backFrame, midSteel, 0.56, 2.18, 0.02, side * 0.38, 0, 0.07)
     }
     box(backFrame, cyanGlow, 0.04, 2.48, 0.04, 0, 0, 0.08)
-    box(backFrame, p.black, 1.65, 0.055, 0.055, 0, -0.62, 0.18)
 
     batch(cabStatic)
 

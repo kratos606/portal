@@ -686,8 +686,8 @@ export class Devices {
   private entryDoors: T.Group[]
   private travel = 0
   private entryTravel = 0
-  private floorLamp = solid(0xff962c)
-  private doorLamp = solid(0xff962c)
+  private floorLamp = solid(0x3cc8ff)
+  private doorLamp = solid(0x3cc8ff)
   private entryLamp = solid(0x6be8ff)
   private marks: T.Group[] = []
 
@@ -728,7 +728,7 @@ export class Devices {
       lead(corner, V(3, exit.y, -10.35), this.doorLamp)
     }
     if (!cake) {
-      const screen = group(cables, exit.x + 2.55, exit.y + 1.7, -Z + 0.067)
+      const screen = group(cables, exit.x + 2.75, exit.y + 1.7, -Z + 0.067)
       box(screen, p.black, 0.77, 0.77, 0.132)
       box(screen, this.doorLamp, 0.65, 0.65, 0.14)
       for (let j = 0; j < 2; j++) {
@@ -762,11 +762,16 @@ export class Devices {
         Math.min(0.96, 1.32 - (pos.y - y) * 0.83),
       )
     }
-    this.floorLamp.color.setHex(pressed ? 0x66ddff : 0xff9029)
-    this.doorLamp.color.setHex(exitOpen ? 0x6be8ff : 0xff9029)
+    this.floorLamp.color.setHex(pressed ? 0xff9029 : 0x3cc8ff)
+    this.doorLamp.color.setHex(exitOpen ? 0xff9029 : 0x3cc8ff)
     this.entryLamp.color.setHex(entryOpen ? 0x6be8ff : 0xff9029)
-    if (this.button)
-      this.button.position.y = T.MathUtils.damp(this.button.position.y, pressed ? -0.041 : 0.037, 14, dt)
+    if (this.button && this.layout.pad)
+      this.button.position.y = T.MathUtils.damp(
+        this.button.position.y,
+        this.layout.pad.y + (pressed ? -0.015 : 0.052),
+        14,
+        dt,
+      )
 
     this.travel = T.MathUtils.damp(this.travel, exitOpen ? 1 : 0, 6, dt)
     this.doors?.forEach((door, i) => {

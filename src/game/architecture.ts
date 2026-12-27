@@ -90,7 +90,7 @@ export class Architecture {
             if (floorPlane) {
               vec2 spot = (point + refl * ((10. - point.y)/max(refl.y, .08))).xz;
               float sheen = pow(1. - abs(eye.y), 2.);
-              vec2 off = abs(spot-vec2(2.2, -2.4));
+              vec2 off = abs(spot);
               float sky = exp(-0.23 * length(max(vec2(0.),off - vec2(2.,2.))));
               light += vec3(.75,.91,1.) * (sky * .42 + .24 * sheen);
             }
@@ -167,7 +167,7 @@ export class Architecture {
         const { x, y, z } = v
         const corner = Math.min(Math.min(a, 1 - a) * width, Math.min(b, 1 - b) * height)
         const ao = 0.68 + 0.32 * (1 - Math.exp(-corner * 4.7))
-        const lightwell = Math.exp(-0.021 * ((x - 2 - (10 - y) * -0.4) ** 2 + (z + 2.35) ** 2))
+        const lightwell = Math.exp(-0.021 * ((x - (10 - y) * -0.25) ** 2 + z ** 2))
         const bars = Math.exp(-0.57 * (Math.abs(x) - 7.35) ** 2)
         const pools = 0.64 + 0.12 * Math.cos(z * 1.2) + 0.24 * bars + 0.34 * lightwell
         let light =
@@ -314,27 +314,60 @@ export class Architecture {
       c.fillStyle = '#869baa40'
       for (let i = 0; i < 160; i++) c.fillRect(Math.random() * 255, Math.random() * 255, 1, 2)
     })
-    plate(trim, skylight, 7.2, 6.2, 1.55, 9.978, -2.4).rotation.x = PI / 2
+    // Centered ceiling skylight (x = 0, z = 0) with zero beams/poles underneath it
+    const skyW = 6.0
+    const skyD = 3.8
+    plate(trim, skylight, skyW, skyD, 0, 9.978, 0).rotation.x = PI / 2
     for (let j = 0; j < 5; j++) {
-      box(trim, p.edge, 0.082, 0.24, 6.35, -2.05 + 1.8 * j, 9.77, -2.4)
-      box(trim, p.steel, 7.36, 0.28, 0.105, 1.55, 9.77, -5.5 + j * 1.55)
+      box(trim, p.edge, 0.082, 0.22, skyD + 0.15, -skyW / 2 + (skyW / 4) * j, 9.8, 0)
+      box(trim, p.steel, skyW + 0.16, 0.24, 0.1, 0, 9.8, -skyD / 2 + (skyD / 4) * j)
     }
-    for (let i = -2; i <= 2; i++) {
-      const z = i * 4.65 + 1.2
-      box(trim, p.edge, 20, 0.32, 0.34, 0, 9.49, z)
-      box(trim, p.steel, 20, 0.07, 0.43, 0, 9.31, z)
+
+    // Collect ceiling portalable panels so no beam/pole ever crosses under a portalable area or the skylight
+    const ceilPanels = panels.filter((face) => face.normal.y < -0.5)
+    const beamBlocked = (bz: number) => {
+      if (Math.abs(bz) < skyD / 2 + 0.45) return true
+      for (const face of ceilPanels) {
+        if (Math.abs(bz - face.pos.z) < face.height / 2 + 0.45) return true
+      }
+      return false
+    }
+
+    // Compute ceiling light count & size strictly from room interior length (2 * Z) so NONE penetrate walls
+    const wallMargin = 1.2
+    const usableSpan = 2 * Z - 2 * wallMargin
+    const lightCount = 4
+    const lightStep = usableSpan / lightCount
+    const fixtureLen = Math.min(3.56, lightStep - 1.2)
+    const lampLen = fixtureLen - 0.18
+    const lightZs: number[] = []
+    for (let i = 0; i < lightCount; i++) {
+      lightZs.push(-Z + wallMargin + lightStep * (i + 0.5))
+    }
+
+    // Place outer structural ceiling beams only where clear of skylight & ceiling portalable panels
+    for (const bz of [lightZs[0], lightZs[lightZs.length - 1]]) {
+      if (!beamBlocked(bz)) {
+        box(trim, p.edge, 2 * X - 0.1, 0.32, 0.34, 0, 9.49, bz)
+        box(trim, p.steel, 2 * X - 0.1, 0.07, 0.43, 0, 9.31, bz)
+      }
+    }
+
+    for (let i = 0; i < lightZs.length; i++) {
+      const z = lightZs[i]
       for (const sign of [-1, 1]) {
-        box(trim, p.black, 1.13, 0.23, 4.12, sign * 7.45, 9.21, z)
-        box(trim, whiteLight, 0.96, 0.12, 3.94, sign * 7.45, 9.12, z)
-        if (i === 2) continue
+        box(trim, p.black, 1.13, 0.23, fixtureLen, sign * 7.45, 9.21, z)
+        box(trim, whiteLight, 0.96, 0.12, lampLen, sign * 7.45, 9.12, z)
+        if (i === lightZs.length - 1) continue
+        const nextZ = lightZs[i + 1]
         wire(
           trim,
           p.rubber,
           0.035,
           V(sign * 8.9, 9.55, z),
-          V(sign * 8.72, 8.4 - i * 0.22, z + 1.2),
-          V(sign * 8.93, 8.16 - i * 0.29, z + 2.8),
-          V(sign * 8.9, 9.55, z + 4.65),
+          V(sign * 8.72, 8.4 - i * 0.18, z + lightStep * 0.28),
+          V(sign * 8.93, 8.16 - i * 0.22, z + lightStep * 0.65),
+          V(sign * 8.9, 9.55, nextZ),
         )
       }
     }
@@ -350,8 +383,8 @@ export class Architecture {
       )
 
     const soft = haze(0xc4e4ff, 0.35)
-    for (let j = -1; j <= 1; j++) {
-      for (const dir of [-1, 1]) plate(trim, soft, 3.7, 8.4, dir * 7.45, 8.98, 1.15 + j * 4.65).rotation.x = PI / 2
+    for (const z of lightZs) {
+      for (const dir of [-1, 1]) plate(trim, soft, 3.4, fixtureLen + 1.4, dir * 7.45, 8.98, z).rotation.x = PI / 2
     }
     const shaft = ink(256, 128, (c) => {
       const gradient = c.createLinearGradient(0, 0, 256, 0)

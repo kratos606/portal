@@ -515,14 +515,22 @@ export class Chamber {
       this.sound.open()
     }
 
-    if (pad && this.cube) {
-      const cpos = this.cube.pos
-      this.pressed =
-        !this.hud.carrying && horizontal(pad, cpos) < 1.15 && cpos.y > pad.y - 0.05 && cpos.y < pad.y + 0.95
+    if (pad) {
+      const cpos = this.cube?.pos
+      const cubeOn =
+        !!cpos &&
+        !this.hud.carrying &&
+        horizontal(pad, cpos) < 1.15 &&
+        cpos.y > pad.y - 0.05 &&
+        cpos.y < pad.y + 0.95
+      const playerOn = horizontal(pad, pos) < 1.32 && pos.y > pad.y - 0.15 && pos.y < pad.y + 1.85
+      this.pressed = cubeOn || playerOn
       if (this.pressed && !wasPressed) {
         this.sound.pick(true)
         if (lift) this.say('Funnel online. Now think vertically.')
         if (beam) this.say('Laser online. You can move both portals now.')
+      } else if (!this.pressed && wasPressed) {
+        this.sound.pick(false)
       }
     }
 

@@ -127,14 +127,16 @@ export function makeLayout(index: number) {
     panel('floor', V(4.75, 0, 6.7), UP, 3.8, 4.25)
   }
   if (index === 0) {
-    panel('far', V(5.65, 2.25, -Z), FRONT, 6.1, 4.5)
+    panel('far', V(6.55, 2.25, -Z), FRONT, 5.8, 4.5)
     panel('far-left', V(-6, 2.25, -Z), FRONT, 5.8, 4.5)
     panel('start', V(-1.6, 2.2, Z), BACK, 8)
     panel('side-far', V(-X, 2.2, -7.3), RIGHT, 5.25)
   }
   if (beam) {
     for (const dir of [-1, 1]) {
-      panel(dir < 0 ? 'laser' : 'target', V(dir * LASER_X, gallery + 2.2, -Z), FRONT, 5, 4.4, true)
+      const px = dir < 0 ? -LASER_X : 5.75
+      const pw = dir < 0 ? 5 : 4.4
+      panel(dir < 0 ? 'laser' : 'target', V(px, gallery + 2.2, -Z), FRONT, pw, 4.4, true)
       block('post', V(dir * LASER_X, gallery + 1, beam.z), V(1.4, 2, 1.2))
     }
     if (index === 1) {
@@ -149,7 +151,7 @@ export function makeLayout(index: number) {
   }
   if (lift) {
     panel('cap', V(lift.x, H, lift.z), DOWN, 4.8, 4.8, true)
-    panel('gallery', V(4, gallery + 2.2, -Z), FRONT, 5.6, 4.4)
+    panel('gallery', V(4.2, gallery + 2.2, -Z), FRONT, 5.6, 4.4)
   }
   if (cake) {
     block('post', V(0, 0.65, 0), V(1.95, 1.3, 1.95))

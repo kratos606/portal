@@ -20,44 +20,30 @@ import { Infrastructure } from './infrastructure'
 
 function signMaterial(id: number) {
   return ink(768, 512, (ctx) => {
-    ctx.fillStyle = '#131a20'
+    ctx.fillStyle = '#e4edf3'
     ctx.textAlign = 'center'
-    ctx.font = '700 493px "Barlow Condensed",sans-serif'
-    ctx.fillText(number(id + 1), 300, 415)
-    ctx.fillRect(124, 447, 346, 12)
-    ctx.fillRect(532, 75, 109, 12)
-    ctx.font = '600 33px "Barlow",sans-serif'
-    ctx.fillText('YB LABS', 592, 125)
+    ctx.font = '700 460px "Barlow Condensed",sans-serif'
+    ctx.fillText(number(id + 1), 296, 400)
+    ctx.fillStyle = '#ff982e'
+    ctx.fillRect(122, 434, 348, 14)
+    ctx.fillStyle = '#5ee6ff'
+    ctx.fillRect(532, 75, 114, 10)
+    ctx.fillStyle = '#d4e2ec'
+    ctx.font = '600 34px "Barlow",sans-serif'
+    ctx.fillText('YB LABS', 590, 128)
     ctx.font = '500 22px "IBM Plex Mono",monospace'
-    ctx.fillText('CHAMBER', 590, 157)
-    ctx.strokeStyle = '#12161a'
-    ctx.lineWidth = 26
+    ctx.fillStyle = '#8fa4b3'
+    ctx.fillText('CHAMBER', 590, 160)
+    ctx.strokeStyle = '#e4edf3'
+    ctx.lineWidth = 24
     ctx.beginPath()
-    ctx.moveTo(513, 353)
-    ctx.lineTo(668, 353)
-    ctx.moveTo(596, 273)
-    ctx.lineTo(674, 353)
-    ctx.lineTo(596, 433)
+    ctx.moveTo(513, 348)
+    ctx.lineTo(668, 348)
+    ctx.moveTo(596, 268)
+    ctx.lineTo(674, 348)
+    ctx.lineTo(596, 428)
     ctx.stroke()
   })
-}
-
-export function targetMark(ctx: CanvasRenderingContext2D) {
-  ctx.translate(128, 128)
-  ctx.strokeStyle = '#182029'
-  ctx.lineWidth = 9
-  for (let i = 0; i < 4; i++) {
-    ctx.beginPath()
-    ctx.arc(0, 0, 88, 0.12, PI / 2 - 0.12)
-    ctx.stroke()
-    ctx.fillStyle = '#12191e'
-    ctx.fillRect(65, -4, 62, 8)
-    ctx.rotate(PI / 2)
-  }
-  ctx.beginPath()
-  ctx.arc(0, 0, 27, 0, PI * 2)
-  ctx.stroke()
-  ctx.fillRect(-6, -6, 12, 12)
 }
 
 // Bake cavity occlusion and pools of light into a subdivided surface, enhanced with
@@ -169,7 +155,6 @@ export class Architecture {
       geo.applyQuaternion(rot)
       geo.translate(pos.x, pos.y, pos.z)
       const { position, uv } = geo.attributes
-      // Generated textures are crisp 2x2 modular grids, so divide UV repeats cleanly by 2
       const nx = Math.max(1, Math.round(width / (scale * 1.9))),
         ny = Math.max(1, Math.round(height / (scale * 1.9)))
       const colors = new Float32Array(position.count * 3)
@@ -285,39 +270,30 @@ export class Architecture {
       } else {
         splitZWall(entry, Z, BACK)
       }
-      const x = dir * (X - 0.015)
-      surface(maps.panel, 20, 3.6, V(x, 6.4, 0), dir < 0 ? RIGHT : LEFT, 1.82, 0.56)
-      box(trim, p.edge, 0.24, 0.18, 22, x - dir * 0.08, 4.5, 0)
-      box(trim, p.gray, 0.1, 0.08, 22, x - dir * 0.2, 4.48, 0)
-      box(trim, p.steel, 0.22, 0.2, 22, dir * 9.78, 8.17, 0)
-      for (let k = -2; k <= 2; k++) {
-        box(trim, p.lamp, 0.03, 0.052, 2.45, x - dir * 0.26, 4.48, k * 4.18)
-      }
     }
 
     surface(maps.steel, 20, 22, V(0, H, 0), DOWN, 1.34, 0.75)
     if (!cake) {
       const top = 4.55 + gallery
       const size = Math.min(4.45, H - top)
-      surface(maps.panel, 9.8, size, V(4.5, top + size / 2, -Z + 0.014), FRONT, 2.2, 0.91)
       if (index === 3 && gap) {
-        const signBack = solid(0xdce1df)
+        const signBack = solid(0x1b2228)
         plate(trim, signBack, 4.87, 2.8, 0, 1.79, gap[0] + 0.132)
         plate(trim, signMaterial(index), 4.2, 2.79, 0, 1.79, gap[0] + 0.137)
       } else {
+        // Mount chamber number directly on the dark non-portalable steel wall (no white panel backing)
         const signH = Math.min(3.08, size * 0.92)
         plate(trim, signMaterial(index), signH * 1.5, signH, 4.55, top + size / 2, -Z + 0.049)
       }
     }
 
-    const marker = ink(256, 256, targetMark)
+    // Portalable white panels — clean architectural concrete with zero target/hint crosshairs
     for (const face of panels) {
       const { width, height, pos, normal, rotation } = face
       surface(maps.panel, width, height, pos, normal, 1.96, 1.06)
       const frame = group(trim)
       frame.quaternion.copy(rotation)
       frame.position.copy(pos)
-      if (face.target) plate(frame, marker, 1.34, 1.34, 0, normal.y ? 0 : 1.52 - height / 2, 0.009)
       for (const dir of [-1, 1]) {
         box(frame, p.gray, 0.048, height, 0.05, (dir * width) / 2)
         box(frame, p.steel, width, 0.05, 0.05, 0, (dir * height) / 2)
@@ -348,7 +324,6 @@ export class Architecture {
       box(trim, p.edge, 20, 0.32, 0.34, 0, 9.49, z)
       box(trim, p.steel, 20, 0.07, 0.43, 0, 9.31, z)
       for (const sign of [-1, 1]) {
-        // Sleek single recessed frosted diffuser lamp (eliminates thin-gap aliasing lines)
         box(trim, p.black, 1.13, 0.23, 4.12, sign * 7.45, 9.21, z)
         box(trim, whiteLight, 0.96, 0.12, 3.94, sign * 7.45, 9.12, z)
         if (i === 2) continue

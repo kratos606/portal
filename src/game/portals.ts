@@ -98,13 +98,6 @@ export class Portals {
   reset() {
     this.gates.fill(null)
     this.displays.forEach((d) => (d.mesh.visible = false))
-    if (this.layout.index === 0 || this.layout.cake) {
-      const initial = this.layout.cake ? ['side', 'side-b'] : ['pier', 'far']
-      for (const [i, id] of initial.entries()) {
-        const surface = this.layout.panels.find((s) => s.id === id)!
-        this.set(i, this.place(surface, this.layout.cake ? surface.pos.clone().add(V(0, 0, -1.6)) : surface.pos))
-      }
-    }
   }
 
   place(face: Surface, point: T.Vector3): Gate {

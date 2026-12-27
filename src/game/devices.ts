@@ -100,7 +100,6 @@ class TerminalScreen {
     const info = chambers[this.layout.index]
     const tabName = tabs[info.tab].toUpperCase()
 
-    // Background & outer frame
     c.fillStyle = '#0c1319'
     c.fillRect(0, 0, W, H)
     c.lineWidth = 5
@@ -108,13 +107,11 @@ class TerminalScreen {
     c.strokeRect(24, 24, W - 48, H - 48)
 
     if (this.page === 0) {
-      // Standby view
       c.textAlign = 'left'
       c.fillStyle = '#c2cacf'
       c.font = '500 44px "IBM Plex Mono",monospace'
       c.fillText('YB LABS  /  FILE ' + number(this.layout.index + 1), 76, 120)
 
-      // Folder icon
       c.fillStyle = '#ff982e'
       c.fillRect(390, 326, 224, 150)
       c.fillRect(390, 292, 108, 54)
@@ -134,24 +131,20 @@ class TerminalScreen {
       c.font = '500 32px "IBM Plex Mono",monospace'
       c.fillText(info.file.toUpperCase(), W / 2, 920)
     } else {
-      // Open diegetic file view right on the in-world monitor
       c.textAlign = 'left'
 
-      // Top header bar
       c.fillStyle = '#13202a'
       c.fillRect(28, 28, W - 56, 98)
       c.fillStyle = '#5ee6ff'
       c.font = '600 34px "IBM Plex Mono",monospace'
       c.fillText(`YB LABS // FILE ${number(this.layout.index + 1)}`, 58, 88)
 
-      // Tab pill
       c.textAlign = 'right'
       c.fillStyle = '#ff982e'
       c.font = '700 38px "Barlow Condensed",sans-serif'
       const pageTag = this.pages > 1 ? `  [${this.page}/${this.pages}]` : ''
       c.fillText(`${tabName}${pageTag}`, W - 58, 88)
 
-      // Accent divider
       c.fillStyle = '#ff982e'
       c.fillRect(58, 126, 160, 5)
       c.fillStyle = '#253847'
@@ -160,7 +153,6 @@ class TerminalScreen {
       c.textAlign = 'left'
       let y = 186
 
-      // File title + chamber note (shown on page 1)
       if (this.page === 1) {
         c.fillStyle = '#f4f8fa'
         c.font = '700 54px "Barlow Condensed",sans-serif'
@@ -176,9 +168,7 @@ class TerminalScreen {
         y += 28
       }
 
-      // Render section-specific content cleanly
       if (info.tab === 0) {
-        // Profile
         c.fillStyle = '#ff982e'
         c.font = '600 28px "IBM Plex Mono",monospace'
         c.fillText('ENGINEER PROFILE', 58, y)
@@ -200,7 +190,6 @@ class TerminalScreen {
           y += 54
         }
       } else if (info.tab === 1) {
-        // Projects
         for (const proj of projects) {
           c.fillStyle = '#5ee6ff'
           c.font = '700 36px "Barlow Condensed",sans-serif'
@@ -216,7 +205,6 @@ class TerminalScreen {
           y = wrapText(c, proj.description, 58, y, W - 116, 32) + 22
         }
       } else if (info.tab === 2) {
-        // Experience (split across 2 crisp pages)
         const slice = this.page === 1 ? experience.slice(0, 3) : experience.slice(3)
         for (const exp of slice) {
           c.fillStyle = '#5ee6ff'
@@ -234,7 +222,6 @@ class TerminalScreen {
           y = wrapText(c, '• ' + summary, 58, y, W - 116, 31) + 22
         }
       } else if (info.tab === 3) {
-        // Skills
         for (const [groupName, list] of skills) {
           c.fillStyle = '#ff982e'
           c.font = '600 24px "IBM Plex Mono",monospace'
@@ -245,7 +232,6 @@ class TerminalScreen {
           y = wrapText(c, list, 58, y, W - 116, 31) + 14
         }
       } else {
-        // Contact
         c.fillStyle = '#ff982e'
         c.font = '600 28px "IBM Plex Mono",monospace'
         c.fillText('DIRECT CHANNELS', 58, y)
@@ -267,7 +253,6 @@ class TerminalScreen {
         }
       }
 
-      // Bottom footer bar
       c.fillStyle = '#13202a'
       c.fillRect(28, H - 96, W - 56, 68)
       c.textAlign = 'left'
@@ -376,23 +361,36 @@ function airlock(
   if (role === 'entry') frame.rotation.y = PI
   const portal = group(frame)
 
-  // Recessed rectangular-to-circular wall seal (sits behind wall face at z = -0.04 so zero dark square pokes into the chamber)
-  const wallMask = new T.Shape()
-  wallMask.moveTo(-1.68, -1.46)
-  wallMask.lineTo(1.68, -1.46)
-  wallMask.lineTo(1.68, 1.72)
-  wallMask.lineTo(-1.68, 1.72)
-  wallMask.closePath()
-  const hole = new T.Path()
-  hole.absarc(0, 0, 1.72, 0, PI * 2, true)
-  wallMask.holes.push(hole)
-  const maskMat = new T.MeshPhongMaterial({
+  // Seal ONLY the two upper rectangular spandrel corners outside r=1.72 (zero holes -> 100% open circular doorway!)
+  const spandrelMat = new T.MeshPhongMaterial({
     color: 0x1c2329,
     specular: 0x303030,
     shininess: 35,
     side: T.DoubleSide,
   })
-  mesh(portal, new T.ShapeGeometry(wallMask, 48), maskMat, 0, 0, -0.04)
+  const R = 1.72
+  const halfW = 1.68
+  const topY = 1.71
+  const yAtSide = Math.sqrt(R * R - halfW * halfW)
+  const xAtTop = Math.sqrt(R * R - topY * topY)
+  const aSide = Math.atan2(yAtSide, halfW)
+  const aTop = Math.atan2(topY, xAtTop)
+  // Top-right corner spandrel
+  const tr = new T.Shape()
+  tr.moveTo(halfW, yAtSide)
+  tr.lineTo(halfW, topY)
+  tr.lineTo(xAtTop, topY)
+  tr.absarc(0, 0, R, aTop, aSide, true)
+  tr.closePath()
+  mesh(portal, new T.ShapeGeometry(tr, 24), spandrelMat, 0, 0, -0.04)
+  // Top-left corner spandrel
+  const tl = new T.Shape()
+  tl.moveTo(-xAtTop, topY)
+  tl.lineTo(-halfW, topY)
+  tl.lineTo(-halfW, yAtSide)
+  tl.absarc(0, 0, R, PI - aSide, PI - aTop, true)
+  tl.closePath()
+  mesh(portal, new T.ShapeGeometry(tl, 24), spandrelMat, 0, 0, -0.04)
 
   // Hollow circular airlock frame
   mesh(portal, new T.RingGeometry(1.72, 2.12, 56), p.black, 0, 0, 0.11)

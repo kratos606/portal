@@ -41,6 +41,7 @@ export default function App() {
   const [captured, setCaptured] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
   const flash = useRef<HTMLDivElement>(null)
+  const curtain = useRef<HTMLDivElement>(null)
   const instance = useRef<Session | null>(null)
   const current = useRef(0)
   const live = useRef(false)
@@ -111,13 +112,28 @@ export default function App() {
       save('progress', unlocked)
       return unlocked
     })
-    // Seamless elevator transition directly into the next chamber (no Next Level popup)
+    // Smooth elevator fade transition into the next chamber (no snap or popup)
     if (current.current < lastTest && instance.current) {
+      const myTicket = ticket.current
       audio.quiet()
-      current.current = nextIndex
-      setLevel(nextIndex)
-      setHud(initialHud)
-      instance.current.begin(nextIndex)
+      const el = curtain.current
+      if (el) {
+        el.style.transition = 'opacity 260ms ease-in'
+        el.style.opacity = '1'
+      }
+      window.setTimeout(() => {
+        if (myTicket !== ticket.current || !instance.current) return
+        current.current = nextIndex
+        setLevel(nextIndex)
+        setHud(initialHud)
+        instance.current.begin(nextIndex)
+        window.setTimeout(() => {
+          if (el) {
+            el.style.transition = 'opacity 460ms ease-out'
+            el.style.opacity = '0'
+          }
+        }, 60)
+      }, 280)
       return
     }
     // Final cake chamber completion
@@ -242,6 +258,11 @@ export default function App() {
         aria-hidden={mode === 'home'}
       />
       <div className="absolute inset-0 pointer-events-none opacity-0" ref={flash} />
+      <div
+        ref={curtain}
+        className="absolute inset-0 pointer-events-none opacity-0 z-20"
+        style={{ background: '#070b0f' }}
+      />
       {mode === 'home' && (
         <Menu
           audio={audio}

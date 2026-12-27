@@ -476,10 +476,13 @@ export class Chamber {
     if (this.riding) {
       this.input.step(dt)
       this.rideTime += dt
-      if (this.rideTime >= 2.25 && this.rideTime - dt < 2.25) {
-        this.events.flash('#0a1016')
+      // Smoothly center view toward forward (0, 0) during ascent so arriving in the next elevator never snaps rotation
+      if (this.rideTime > 0.45) {
+        const wrappedYaw = Math.atan2(Math.sin(this.input.yaw), Math.cos(this.input.yaw))
+        this.input.yaw = T.MathUtils.damp(wrappedYaw, 0, 3.2, dt)
+        this.input.pitch = T.MathUtils.damp(this.input.pitch, 0.01, 3.2, dt)
       }
-      if (this.rideTime >= 2.45) {
+      if (this.rideTime >= 2.35) {
         this.finish()
       }
       return

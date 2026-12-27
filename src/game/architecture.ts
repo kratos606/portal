@@ -65,7 +65,7 @@ export function targetMark(ctx: CanvasRenderingContext2D) {
 // stays independent of the number of ceiling fixtures and virtual cameras.
 export class Architecture {
   readonly gatePositions = [V(0, -60), V(0, -60)]
-  private dust: T.Points
+  readonly gateNormals = [V(0, 1, 0), V(0, 1, 0)]
   private lamps: T.MeshBasicMaterial
   private machinery: Infrastructure
 
@@ -74,17 +74,26 @@ export class Architecture {
     scene.fog = new T.FogExp2(0x94aaba, 0.013)
     const root = group(scene)
     const trim = group(root)
-    const { index, gallery, gap, panels, solids, exit, cake } = layout
-    const dustColor = new T.Color(0xe2f1ff)
+    const { index, gallery, gap, panels, solids, entry, exit, cake } = layout
     const materials = new Map<T.Texture, T.ShaderMaterial>()
-    function architecture(tex: T.Texture, gates: T.Vector3[]) {
+    const gatePositions = this.gatePositions
+    const gateNormals = this.gateNormals
+    function architecture(tex: T.Texture) {
       const mat = new T.ShaderMaterial({
-        uniforms: { tiles: { value: tex }, aperture: { value: gates }, floorPlane: { value: tex === maps.floor } },
+        uniforms: {
+          tiles: { value: tex },
+          aperture: { value: gatePositions },
+          apertureNormal: { value: gateNormals },
+          floorPlane: { value: tex === maps.floor },
+        },
         vertexShader: `attribute vec3 color;
-          uniform vec3 aperture[2]; uniform bool floorPlane;
+          uniform vec3 aperture[2];
+          uniform vec3 apertureNormal[2];
+          uniform bool floorPlane;
           varying vec2 st; varying vec3 light; varying vec3 glow;
           void main() {
             vec3 point = (modelMatrix * vec4(position,1.)).xyz;
+            vec3 worldNorm = normalize((modelMatrix * vec4(normal,0.)).xyz);
             st = uv; light = color; glow=vec3(0.);
             gl_Position = projectionMatrix * viewMatrix * vec4(point,1.);
             vec3 eye = normalize(point - cameraPosition);
@@ -98,11 +107,18 @@ export class Architecture {
             }
             for(int i = 0; i < 2; i++) {
               vec3 ray = aperture[i] - point;
+              float dist2 = dot(ray, ray);
+              // Only spill portal glow onto surfaces IN FRONT of the portal plane and facing it (no bleed through piers/walls!)
+              float inFront = smoothstep(-0.02, 0.25, dot(point - aperture[i], apertureNormal[i]));
+              float facing = smoothstep(0.0, 0.25, dot(worldNorm, normalize(ray + vec3(1e-5))));
+              float coplanar = 1.0 - smoothstep(0.05, 0.35, abs(dot(point - aperture[i], apertureNormal[i])));
+              float sameSide = step(0.5, dot(worldNorm, apertureNormal[i]));
+              float visible = max(inFront * facing, coplanar * sameSide);
               vec3 tint = i == 0 ? vec3(.0,.34,1.) : vec3(1.,.25,.005);
-              float spill = exp(-.47*dot(ray,ray));
-              if (floorPlane && point.y < aperture[i].y + 0.2) {
+              float spill = exp(-.47 * dist2) * visible;
+              if (floorPlane && point.y < aperture[i].y + 0.2 && inFront > 0.01) {
                 float power = max(dot(normalize(ray),refl),0.0);
-                spill += pow(power,24.) * min(1.,5.0/(length(ray)+.1)) * .43;
+                spill += pow(power,24.) * min(1.,5.0/(length(ray)+.1)) * .43 * inFront;
               }
               glow += tint * spill * .96;
             }
@@ -183,7 +199,21 @@ export class Architecture {
         colors[j * 3 + 2] = light * 1.085
       }
       geo.setAttribute('color', new T.BufferAttribute(colors, 3))
-      mesh(root, geo, materials.get(tex) || architecture(tex, this.gatePositions))
+      mesh(root, geo, materials.get(tex) || architecture(tex))
+    }
+
+    const splitZWall = (door: T.Vector3, wallZ: number, normal: T.Vector3) => {
+      const doorHalfW = 1.65
+      const doorBot = door.y
+      const doorTop = door.y + 3.15
+      const leftW = door.x - doorHalfW - -X
+      const rightW = X - (door.x + doorHalfW)
+      surface(maps.steel, leftW, H, V(-X + leftW / 2, H / 2, wallZ), normal, 1.33, 0.66)
+      surface(maps.steel, rightW, H, V(door.x + doorHalfW + rightW / 2, H / 2, wallZ), normal, 1.33, 0.66)
+      surface(maps.steel, doorHalfW * 2, H - doorTop, V(door.x, (doorTop + H) / 2, wallZ), normal, 1.33, 0.66)
+      if (doorBot > 0) {
+        surface(maps.steel, doorHalfW * 2, doorBot, V(door.x, doorBot / 2, wallZ), normal, 1.33, 0.66)
+      }
     }
 
     for (const s of solids) {
@@ -237,21 +267,11 @@ export class Architecture {
         1.32,
         0.75,
       )
-      if (dir < 0 && !cake) {
-        // Split the -Z back wall around the circular exit airlock doorway so the chamberlock is open
-        const doorHalfW = 1.65
-        const doorBot = exit.y
-        const doorTop = exit.y + 3.15
-        const leftW = exit.x - doorHalfW - -X
-        const rightW = X - (exit.x + doorHalfW)
-        surface(maps.steel, leftW, H, V(-X + leftW / 2, H / 2, -Z), FRONT, 1.33, 0.66)
-        surface(maps.steel, rightW, H, V(exit.x + doorHalfW + rightW / 2, H / 2, -Z), FRONT, 1.33, 0.66)
-        surface(maps.steel, doorHalfW * 2, H - doorTop, V(exit.x, (doorTop + H) / 2, -Z), FRONT, 1.33, 0.66)
-        if (doorBot > 0) {
-          surface(maps.steel, doorHalfW * 2, doorBot, V(exit.x, doorBot / 2, -Z), FRONT, 1.33, 0.66)
-        }
+      if (dir < 0) {
+        if (!cake) splitZWall(exit, -Z, FRONT)
+        else surface(maps.steel, 2 * X, H, V(0, 5, -Z), FRONT, 1.33, 0.66)
       } else {
-        surface(maps.steel, 2 * X, H, V(0, 5, Z * dir), dir < 0 ? FRONT : BACK, 1.33, 0.66)
+        splitZWall(entry, Z, BACK)
       }
       for (const end of [-1, 1]) {
         const x = dir * (X - 0.39),
@@ -373,19 +393,6 @@ export class Architecture {
     this.lamps = whiteLight
     batch(trim)
     this.machinery = new Infrastructure(scene, layout, p)
-    const positions = new Float32Array(300 * 3)
-    for (let i = 0; i < 300; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 18
-      positions[i * 3 + 1] = Math.random() * 8.5
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 20
-    }
-    const dust = new T.BufferGeometry()
-    dust.setAttribute('position', new T.BufferAttribute(positions, 3))
-    this.dust = new T.Points(
-      dust,
-      new T.PointsMaterial({ color: dustColor, size: 0.019, opacity: 0.45, transparent: true, depthWrite: false }),
-    )
-    root.add(this.dust)
     const hemi = new T.HemisphereLight(0xebf6ff, 0x827a72, 1.68)
     const sun = new T.DirectionalLight(0xf1f9ff, 2.14)
     sun.position.set(5, 10, 3)
@@ -394,13 +401,20 @@ export class Architecture {
     scene.add(hemi, sun, rim)
   }
 
-  update(t: number, a?: T.Vector3, b?: T.Vector3) {
+  update(t: number, a?: T.Vector3, b?: T.Vector3, aNorm?: T.Vector3, bNorm?: T.Vector3) {
     this.machinery.update(t)
-    this.dust.position.set(Math.sin(t * 0.19) * 0.4, Math.sin(t * 0.28) * 0.45, Math.cos(t * 0.12) * 0.55)
     this.lamps.color.setScalar(0.92 + 0.06 * Math.sin(t * 6))
-    if (a) this.gatePositions[0].copy(a)
-    else this.gatePositions[0].y = -60
-    if (b) this.gatePositions[1].copy(b)
-    else this.gatePositions[1].y = -60
+    if (a) {
+      this.gatePositions[0].copy(a)
+      if (aNorm) this.gateNormals[0].copy(aNorm)
+    } else {
+      this.gatePositions[0].y = -60
+    }
+    if (b) {
+      this.gatePositions[1].copy(b)
+      if (bNorm) this.gateNormals[1].copy(bNorm)
+    } else {
+      this.gatePositions[1].y = -60
+    }
   }
 }

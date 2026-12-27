@@ -51,9 +51,10 @@ export function makeLayout(index: number) {
     return face
   }
 
-  const spawn = V(0, 0.92, index === 4 ? 9.1 : 8.35)
   const gallery = [0, 0, 0, 3.8, 2.6, 0][index]
   const gap = [[-3.65, 1], null, [-4.5, 1.2], [-3.65, 0.5], [-2.5, 3], null][index]
+  const entry = V([6.0, 6.5, 7.0, 0, 0, 0][index], 0, Z)
+  const spawn = V(entry.x, 0.92, Z + 4.9)
   const exit = V([0, 0, -3, -2.5, 0, 0][index], gallery, -Z)
   const cube = [V(-0.85, 0.52, 4.8), null, V(-1.7, 0.52, 5.35), V(0.57, 0.52, 5.05), V(-1.4, 0.52, 5.9), null][
     index
@@ -81,28 +82,40 @@ export function makeLayout(index: number) {
   } else field(-Z, Z, 0)
   block('wall', V(-X - 0.25, 2, 0), V(0.5, 16, 2 * Z))
   block('wall', V(X + 0.25, 2, 0), V(0.5, 16, 2 * Z))
+
+  // Helper to split a Z wall around a circular doorway and build a non-overlapping chamberlock enclosure
+  const addChamberlock = (door: Vector3, zSign: -1 | 1) => {
+    const wallZ = zSign * (Z + 0.25)
+    const doorHalfW = 1.65
+    const doorBot = door.y
+    const doorTop = door.y + 3.15
+    const leftW = door.x - doorHalfW - -X
+    const rightW = X - (door.x + doorHalfW)
+    if (leftW > 0.05) block('wall', V(-X + leftW / 2, H / 2, wallZ), V(leftW, H, 0.5))
+    if (rightW > 0.05) block('wall', V(door.x + doorHalfW + rightW / 2, H / 2, wallZ), V(rightW, H, 0.5))
+    if (H - doorTop > 0.05) block('wall', V(door.x, (doorTop + H) / 2, wallZ), V(doorHalfW * 2, H - doorTop, 0.5))
+    if (doorBot > 0.05) block('wall', V(door.x, doorBot / 2, wallZ), V(doorHalfW * 2, doorBot, 0.5))
+
+    // Chamberlock floor starts flush at zSign * Z with ZERO overlap against the chamber slab
+    const depth = 7.2
+    const midZ = zSign * (Z + depth / 2)
+    block('wall', V(door.x, door.y - 0.25, midZ), V(5.2, 0.5, depth))
+    block('wall', V(door.x - 2.35, door.y + 2.0, midZ), V(0.4, 4.2, depth))
+    block('wall', V(door.x + 2.35, door.y + 2.0, midZ), V(0.4, 4.2, depth))
+    block('wall', V(door.x, door.y + 2.0, zSign * (Z + 6.9)), V(5.0, 4.2, 0.5))
+    block('wall', V(door.x, door.y + 4.1, midZ), V(5.2, 0.4, depth))
+  }
+
+  // Exit wall (-Z): chamberlock elevator on Chambers 0-4, solid wall on Chamber 5 (cake)
   if (cake) {
     block('wall', V(0, H / 2, -Z - 0.25), V(X * 2, H, 0.5))
   } else {
-    // Split -Z wall around the exit doorway so the player can walk into the chamberlock elevator
-    const doorHalfW = 1.65
-    const doorBot = exit.y
-    const doorTop = exit.y + 3.15
-    const leftW = exit.x - doorHalfW - -X
-    const rightW = X - (exit.x + doorHalfW)
-    if (leftW > 0.05) block('wall', V(-X + leftW / 2, H / 2, -Z - 0.25), V(leftW, H, 0.5))
-    if (rightW > 0.05) block('wall', V(exit.x + doorHalfW + rightW / 2, H / 2, -Z - 0.25), V(rightW, H, 0.5))
-    if (H - doorTop > 0.05) block('wall', V(exit.x, (doorTop + H) / 2, -Z - 0.25), V(doorHalfW * 2, H - doorTop, 0.5))
-    if (doorBot > 0.05) block('wall', V(exit.x, doorBot / 2, -Z - 0.25), V(doorHalfW * 2, doorBot, 0.5))
-
-    // Chamberlock & elevator floor, side walls, back wall, and ceiling
-    block('wall', V(exit.x, exit.y - 0.25, -Z - 3.7), V(5.4, 0.5, 7.6))
-    block('wall', V(exit.x - 2.2, exit.y + 2.0, -Z - 3.6), V(0.4, 4.2, 7.4))
-    block('wall', V(exit.x + 2.2, exit.y + 2.0, -Z - 3.6), V(0.4, 4.2, 7.4))
-    block('wall', V(exit.x, exit.y + 2.0, -Z - 6.75), V(4.8, 4.2, 0.5))
-    block('wall', V(exit.x, exit.y + 4.1, -Z - 3.6), V(5.2, 0.4, 7.4))
+    addChamberlock(exit, -1)
   }
-  block('wall', V(0, H / 2, Z + 0.25), V(X * 2, H, 0.5))
+
+  // Entry wall (+Z): every chamber has a real walk-out entry elevator
+  addChamberlock(entry, 1)
+
   block('wall', V(0, H + 0.25, 0), V(X * 2, 0.5, Z * 2))
 
   if (index === 0 || index === 4) {
@@ -143,6 +156,6 @@ export function makeLayout(index: number) {
     panel('side', V(-X, 2.2, 0), RIGHT, 7.4)
     panel('side-b', V(X, 2.2, 0), LEFT, 7.4)
   }
-  return { index, solids, panels, spawn, exit, gap, gallery, pad, cube, beam, lift, cake, terminal }
+  return { index, solids, panels, spawn, entry, exit, gap, gallery, pad, cube, beam, lift, cake, terminal }
 }
 export type Layout = ReturnType<typeof makeLayout>

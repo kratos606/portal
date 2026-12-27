@@ -364,11 +364,19 @@ function exitSign() {
   })
 }
 
-function airlock(scene: T.Scene, p: Paints, pos: T.Vector3, signal: T.MeshBasicMaterial) {
-  const frame = group(scene, pos.x, pos.y + 1.46, pos.z + 0.034)
+function airlock(
+  scene: T.Scene,
+  p: Paints,
+  pos: T.Vector3,
+  signal: T.MeshBasicMaterial,
+  role: 'exit' | 'entry',
+) {
+  const zOff = role === 'exit' ? 0.034 : -0.034
+  const frame = group(scene, pos.x, pos.y + 1.46, pos.z + zOff)
+  if (role === 'entry') frame.rotation.y = PI
   const portal = group(frame)
 
-  // Airtight rectangular-to-circular wall seal with hollow r=1.72 doorway opening
+  // Airtight rectangular-to-circular wall seal (double-sided so corners are sealed from inside the elevator too)
   const wallMask = new T.Shape()
   wallMask.moveTo(-1.75, -1.46)
   wallMask.lineTo(1.75, -1.46)
@@ -378,7 +386,13 @@ function airlock(scene: T.Scene, p: Paints, pos: T.Vector3, signal: T.MeshBasicM
   const hole = new T.Path()
   hole.absarc(0, 0, 1.72, 0, PI * 2, true)
   wallMask.holes.push(hole)
-  mesh(portal, new T.ShapeGeometry(wallMask, 48), p.edge, 0, 0, -0.02)
+  const maskMat = new T.MeshPhongMaterial({
+    color: 0x1c2329,
+    specular: 0x303030,
+    shininess: 35,
+    side: T.DoubleSide,
+  })
+  mesh(portal, new T.ShapeGeometry(wallMask, 48), maskMat, 0, 0, -0.02)
 
   // Hollow circular airlock frame so the open doorway reveals the chamberlock & elevator behind it
   mesh(portal, new T.RingGeometry(1.72, 2.12, 56), p.black, 0, 0, 0.11)
@@ -404,13 +418,22 @@ function airlock(scene: T.Scene, p: Paints, pos: T.Vector3, signal: T.MeshBasicM
     ring(slice, signal, 1.957, 0.025, 0, 0, 0.167, 0.38).rotation.z = -0.19
     box(slice, p.rubber, 0.27, 0.074, 0.15, 1.86, 0.735, 0.172).rotation.z = 0.392
   }
-  box(portal, p.black, 1.9, 0.78, 0.17, 0, 2.65, 0.064)
-  plate(portal, exitSign(), 1.76, 0.646, 0, 2.65, 0.162)
+  if (role === 'exit') {
+    box(portal, p.black, 1.9, 0.78, 0.17, 0, 2.65, 0.064)
+    plate(portal, exitSign(), 1.76, 0.646, 0, 2.65, 0.162)
+  }
   batch(portal)
+
+  const doorWhite = new T.MeshPhongMaterial({
+    color: 0xe7eaeb,
+    specular: 0x656b70,
+    shininess: 76,
+    side: T.DoubleSide,
+  })
   const doors = [-1, 1].map((dir) => {
     const part = group(frame)
     const start = dir > 0 ? -PI / 2 : PI / 2
-    mesh(part, new T.CircleGeometry(1.721, 48, start, PI), p.white, 0, 0, 0.218)
+    mesh(part, new T.CircleGeometry(1.721, 48, start, PI), doorWhite, 0, 0, 0.218)
     ring(part, p.edge, 1.69, 0.027, 0, 0, 0.237, PI).rotation.z = start
     box(part, p.edge, 0.041, 3.376, 0.03, dir * 0.02, 0, 0.238)
     for (const side of [-1, 1]) {
@@ -434,9 +457,12 @@ export class Devices {
   private shadow?: T.Mesh
   private button?: T.Group
   private doors?: T.Group[]
+  private entryDoors: T.Group[]
   private travel = 0
+  private entryTravel = 0
   private floorLamp = solid(0xff962c)
   private doorLamp = solid(0xff962c)
+  private entryLamp = solid(0x6be8ff)
   private marks: T.Group[] = []
 
   constructor(
@@ -444,7 +470,7 @@ export class Devices {
     p: Paints,
     private layout: Layout,
   ) {
-    const { pad, exit, cube, lift, cake, beam } = layout
+    const { pad, exit, entry, cube, lift, cake, beam } = layout
     this.terminal = new TerminalScreen(scene, p, layout)
     if (cube) {
       this.cube = cargo(scene, p)
@@ -452,7 +478,8 @@ export class Devices {
       this.shadow.rotation.x = -PI / 2
     }
     if (pad) this.button = pressureSwitch(scene, p, pad, this.floorLamp)
-    if (!cake) this.doors = airlock(scene, p, exit, this.doorLamp)
+    this.entryDoors = airlock(scene, p, entry, this.entryLamp, 'entry')
+    if (!cake) this.doors = airlock(scene, p, exit, this.doorLamp, 'exit')
     const cables = group(scene)
     const lead = (a: T.Vector3, b: T.Vector3, mat: T.MeshBasicMaterial) => {
       const count = Math.ceil(a.distanceTo(b) / 0.38)
@@ -496,7 +523,8 @@ export class Devices {
     }
     batch(cables)
   }
-  update(dt: number, pressed: boolean, open: boolean, pos?: T.Vector3) {
+
+  update(dt: number, pressed: boolean, exitOpen: boolean, entryOpen: boolean, pos?: T.Vector3) {
     if (this.cube && this.shadow && pos) {
       this.cube.position.copy(pos)
       const gap = this.layout.gap
@@ -509,16 +537,25 @@ export class Devices {
       )
     }
     this.floorLamp.color.setHex(pressed ? 0x66ddff : 0xff9029)
-    this.doorLamp.color.setHex(open ? 0x6be8ff : 0xff9029)
+    this.doorLamp.color.setHex(exitOpen ? 0x6be8ff : 0xff9029)
+    this.entryLamp.color.setHex(entryOpen ? 0x6be8ff : 0xff9029)
     if (this.button)
       this.button.position.y = T.MathUtils.damp(this.button.position.y, pressed ? -0.041 : 0.037, 14, dt)
-    this.travel = T.MathUtils.damp(this.travel, open ? 1 : 0, 6, dt)
+
+    this.travel = T.MathUtils.damp(this.travel, exitOpen ? 1 : 0, 6, dt)
     this.doors?.forEach((door, i) => {
       door.position.x = (i ? 1 : -1) * this.travel * 1.7
       door.scale.set(1 - 0.96 * this.travel, Math.sqrt(1 - 0.99 * this.travel * this.travel), 1)
     })
+
+    this.entryTravel = T.MathUtils.damp(this.entryTravel, entryOpen ? 1 : 0, 6, dt)
+    this.entryDoors.forEach((door, i) => {
+      door.position.x = (i ? 1 : -1) * this.entryTravel * 1.7
+      door.scale.set(1 - 0.96 * this.entryTravel, Math.sqrt(1 - 0.99 * this.entryTravel * this.entryTravel), 1)
+    })
+
     this.marks.forEach((mark, i) => {
-      mark.visible = Boolean(i) === open
+      mark.visible = Boolean(i) === exitOpen
     })
   }
 }

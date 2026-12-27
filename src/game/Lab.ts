@@ -47,7 +47,7 @@ class Lab implements Session {
   private accumulator = 0
   private average = 0
   private frames = 0
-  private budget = 1.6e6
+  private budget = 4.2e6
   private aspect = 1
   private low = false
   private disposed = false
@@ -78,9 +78,10 @@ class Lab implements Session {
       h = canvas.clientHeight || innerHeight
     this.aspect = w / h
     const setting = this.sound.settings.quality
-    const pixels = setting === 'High' ? 3.4e6 : setting === 'Low' ? 332000 : this.reduced ? 185000 : this.budget
+    const pixels = setting === 'High' ? 6.4e6 : setting === 'Low' ? 600000 : this.reduced ? 320000 : this.budget
     this.low = pixels < 700000
-    const ratio = Math.min(devicePixelRatio, Math.sqrt(pixels / (w * h)))
+    const maxRatio = Math.min(devicePixelRatio, 2)
+    const ratio = Math.min(maxRatio, Math.sqrt(pixels / (w * h)))
     const dw = Math.max(1, Math.floor(w * ratio)),
       dh = Math.max(1, Math.floor(h * ratio))
     if (dw !== canvas.width || dh !== canvas.height) this.renderer.setSize(dw, dh, false)
@@ -91,10 +92,6 @@ class Lab implements Session {
     this.chamber?.dispose()
     this.chamber = undefined
     this.chamber = new Chamber(index, this.api, this.maps, this.input, this.sound, this.gun, this.events)
-    if (this.aspect < 0.73 && index === 0) {
-      const c = this.chamber
-      c.player.warp(c.level.spawn.set(-1.92, 0.92, 9.72))
-    }
     this.pause(false)
   }
   pause(value: boolean) {
@@ -119,16 +116,17 @@ class Lab implements Session {
 
   private update = (now: number) => {
     if (this.disposed || !this.chamber || !this.input.enabled) return
+    const active = this.chamber
     const seconds = this.last ? (now - this.last) * 0.001 : STEP
     this.last = now
     const dt = Math.max(0, Math.min(0.19, seconds))
     this.accumulator += dt
     try {
-      while (this.accumulator >= STEP && this.input.enabled) {
-        this.chamber.step(STEP)
+      while (this.accumulator >= STEP && this.input.enabled && this.chamber === active) {
+        active.step(STEP)
         this.accumulator -= STEP
       }
-      if (!this.input.enabled) return
+      if (this.chamber !== active || !this.input.enabled) return
       // Do not let a slow software renderer queue many stale frames ahead of input.
       if (this.fence) {
         const status = this.gl.clientWaitSync(this.fence, 0, 0)
@@ -142,16 +140,16 @@ class Lab implements Session {
       const frameTime = this.rendered ? Math.min(0.28, (now - this.rendered) * 0.001) : dt
       this.rendered = now
       if (this.software && this.sound.settings.quality === 'Auto') {
-        const previous = this.chamber.camera.rotation
+        const previous = active.camera.rotation
         const aiming = Math.abs(this.input.yaw - previous.y) + Math.abs(this.input.pitch - previous.x) > 0.001
-        if (aiming || this.input.x || this.input.z || !this.chamber.player.grounded) this.lastMove = now
+        if (aiming || this.input.x || this.input.z || !active.player.grounded) this.lastMove = now
         const moving = now - this.lastMove < 520
         if (this.reduced !== moving) {
           this.reduced = moving
           this.resize()
         }
       }
-      this.chamber.render(this.renderer, this.aspect, frameTime, this.low)
+      active.render(this.renderer, this.aspect, frameTime, this.low)
       if (this.software) {
         this.fence = this.gl.fenceSync(this.gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
         this.gl.flush()
@@ -161,8 +159,8 @@ class Lab implements Session {
         this.frames++
         if (this.frames === 36) {
           const old = this.budget
-          if (this.average > 1.35) this.budget = Math.max(410000, old * 0.61)
-          else if (this.average < 0.68) this.budget = Math.min(1.95e6, old * 1.125)
+          if (this.average > 1.35) this.budget = Math.max(1.8e6, old * 0.78)
+          else if (this.average < 0.68) this.budget = Math.min(5.2e6, old * 1.15)
           if (this.budget !== old) this.resize()
           this.frames = this.average = 0
         }

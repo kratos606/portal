@@ -36,7 +36,7 @@ export async function loadMaps(renderer: T.WebGLRenderer, lightweight: boolean) 
       const tex = await loader.loadAsync(`./images/${name}.jpg`)
       tex.colorSpace = T.SRGBColorSpace
       tex.wrapS = tex.wrapT = T.RepeatWrapping
-      tex.anisotropy = lightweight ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy())
+      tex.anisotropy = lightweight ? 1 : Math.min(16, renderer.capabilities.getMaxAnisotropy())
       tex.userData.shared = true
       return tex
     }),
@@ -129,7 +129,7 @@ export function draw(w: number, h: number, fn: (ctx: CanvasRenderingContext2D) =
   fn(ctx)
   const tex = new T.CanvasTexture(canvas)
   tex.colorSpace = T.SRGBColorSpace
-  tex.anisotropy = 4
+  tex.anisotropy = 8
   return tex
 }
 export function ink(w: number, h: number, fn: (ctx: CanvasRenderingContext2D) => void) {

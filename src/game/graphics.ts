@@ -33,7 +33,7 @@ export async function loadMaps(renderer: T.WebGLRenderer, lightweight: boolean) 
   const loader = new T.TextureLoader()
   const maxAniso = lightweight ? 1 : Math.min(16, renderer.capabilities.getMaxAnisotropy())
   const load = async (file: string, srgb: boolean) => {
-    const tex = await loader.loadAsync(`./images/${file}.jpg`)
+    const tex = await loader.loadAsync(`./images/${file}.webp`)
     tex.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace
     tex.wrapS = tex.wrapT = T.RepeatWrapping
     tex.anisotropy = maxAniso

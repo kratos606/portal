@@ -76,7 +76,7 @@ export default function Artwork() {
     const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy())
     const textures: T.Texture[] = []
     const loadTex = (file: string, srgb: boolean, rx: number, ry: number) => {
-      const t = loader.load(`./images/${file}.jpg`)
+      const t = loader.load(`./images/${file}.webp`)
       t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace
       t.wrapS = t.wrapT = T.RepeatWrapping
       t.repeat.set(rx, ry)

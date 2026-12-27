@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { loadPhysics, type Bullet } from './physics'
 
 export type MixamoClipKey = 'idle' | 'run' | 'jump' | 'runBack' | 'runLeft' | 'walkBack' | 'walkLeft'
@@ -21,22 +22,15 @@ export const preloaded: PreloadState = {
   physics: null,
 }
 
-const ANIM_FILES: [MixamoClipKey, string, string][] = [
-  ['run', './models/mixamo/rifle-run.fbx', 'Rifle Run'],
-  ['jump', './models/mixamo/rifle-jump.fbx', 'Rifle Jump'],
-  ['runBack', './models/mixamo/run-backward.fbx', 'Run Backward'],
-  ['runLeft', './models/mixamo/run-forward-left.fbx', 'Run Forward Left'],
-  ['walkBack', './models/mixamo/walk-backward.fbx', 'Walk Backward'],
-  ['walkLeft', './models/mixamo/walk-forward-left.fbx', 'Walk Forward Left'],
-]
+const CLIP_KEYS: MixamoClipKey[] = ['idle', 'run', 'jump', 'runBack', 'runLeft', 'walkBack', 'walkLeft']
 
 const TEXTURE_URLS = [
-  './images/panel.jpg',
-  './images/panel_normal.jpg',
-  './images/steel.jpg',
-  './images/steel_normal.jpg',
-  './images/floor.jpg',
-  './images/floor_normal.jpg',
+  './images/panel.webp',
+  './images/panel_normal.webp',
+  './images/steel.webp',
+  './images/steel_normal.webp',
+  './images/floor.webp',
+  './images/floor_normal.webp',
 ]
 
 const VOICE_URLS = [
@@ -45,35 +39,6 @@ const VOICE_URLS = [
   './voice/gap.mp3',
   './voice/reconstruct.mp3',
 ]
-
-/**
- * Strip horizontal X/Z root-motion drift from Mixamo Hips.position tracks
- * while preserving natural vertical Y bounce/jump height so animations stay in-place.
- */
-function stripRootMotion(clip: T.AnimationClip, name: string): T.AnimationClip {
-  const cloned = clip.clone()
-  cloned.name = name
-  for (const track of cloned.tracks) {
-    if (track.name.endsWith('.position') && /hips/i.test(track.name)) {
-      const vals = track.values
-      if (vals.length >= 3) {
-        const baseX = vals[0]
-        const baseZ = vals[2]
-        for (let i = 0; i < vals.length; i += 3) {
-          vals[i] = baseX
-          vals[i + 2] = baseZ
-        }
-      }
-    }
-  }
-  return cloned
-}
-
-function loadFBX(loader: FBXLoader, url: string): Promise<T.Group> {
-  return new Promise((resolve, reject) => {
-    loader.load(url, resolve, undefined, reject)
-  })
-}
 
 function warmImage(url: string): Promise<void> {
   return new Promise((resolve) => {
@@ -93,31 +58,48 @@ export function preloadAllAssets(onProgress: (percent: number, label: string) =>
   }
 
   bootPromise = (async () => {
-    const totalSteps = 1 + ANIM_FILES.length + 2 // base character + 6 anims + physics + textures/voice
-    let done = 0
-    const bump = (label: string) => {
-      done++
-      onProgress(Math.min(99, Math.round((done / totalSteps) * 100)), label)
+    let pct = 5
+    const emit = (next: number, label: string) => {
+      pct = Math.max(pct, Math.min(99, Math.round(next)))
+      onProgress(pct, label)
     }
 
-    onProgress(4, 'Initializing physics & surface shaders...')
+    emit(8, 'Initializing physics & surface shaders...')
     const physicsTask = loadPhysics()
       .then((api) => {
         preloaded.physics = api
-        bump('Physics engine online')
+        emit(pct + 22, 'Physics engine online')
       })
-      .catch(() => bump('Physics fallback ready'))
+      .catch(() => emit(pct + 22, 'Physics fallback ready'))
 
     const mediaTask = Promise.all([
       ...TEXTURE_URLS.map(warmImage),
       ...VOICE_URLS.map((u) => fetch(u).catch(() => {})),
-    ]).then(() => bump('PBR textures & Iris voice cached'))
+    ]).then(() => emit(pct + 22, 'WebP PBR textures & Iris voice cached'))
 
-    const loader = new FBXLoader()
-    onProgress(12, 'Loading Mixamo character rig (Rifle Idle)...')
+    // Load single Draco-compressed GLB containing the character mesh, WebP textures, and all 7 animations
+    const dracoLoader = new DRACOLoader()
+    dracoLoader.setDecoderPath('./draco/')
+    const loader = new GLTFLoader()
+    loader.setDRACOLoader(dracoLoader)
+
+    emit(16, 'Streaming Draco character rig & animations...')
     try {
-      const base = await loadFBX(loader, './models/mixamo/rifle-idle.fbx')
-      // Normalize materials and measure exact height so feet plant cleanly at y = 0
+      const gltf = await new Promise<{ scene: T.Group; animations: T.AnimationClip[] }>((resolve, reject) => {
+        loader.load(
+          './models/character.glb',
+          (res) => resolve(res as unknown as { scene: T.Group; animations: T.AnimationClip[] }),
+          (ev) => {
+            if (ev.lengthComputable && ev.total > 0) {
+              const frac = ev.loaded / ev.total
+              emit(16 + frac * 42, `Streaming Draco character (${Math.round(frac * 100)}%)...`)
+            }
+          },
+          reject,
+        )
+      })
+
+      const base = gltf.scene
       base.traverse((obj) => {
         if ((obj as T.Mesh).isMesh) {
           const m = obj as T.Mesh
@@ -133,35 +115,23 @@ export function preloadAllAssets(onProgress: (percent: number, label: string) =>
       const scale = targetHeight / rawHeight
       const footOffset = -box.min.y * scale
 
-      const clips = {} as Record<MixamoClipKey, T.AnimationClip>
-      if (base.animations.length > 0) {
-        clips.idle = stripRootMotion(base.animations[0], 'idle')
-      } else {
-        clips.idle = new T.AnimationClip('idle', 1, [])
+      const byName = new Map<string, T.AnimationClip>()
+      for (const clip of gltf.animations) {
+        byName.set(clip.name, clip)
       }
-      bump('Mixamo character rig loaded')
-
-      // Load all 6 additional Mixamo animation FBX files in parallel
-      await Promise.all(
-        ANIM_FILES.map(async ([key, url, title]) => {
-          try {
-            const animGroup = await loadFBX(loader, url)
-            if (animGroup.animations.length > 0) {
-              clips[key] = stripRootMotion(animGroup.animations[0], key)
-            } else {
-              clips[key] = clips.idle
-            }
-          } catch (err) {
-            console.warn(`Animation ${title} failed to load, falling back to idle:`, err)
-            clips[key] = clips.idle
-          }
-          bump(`Loaded Mixamo ${title}`)
-        }),
-      )
+      const fallback = byName.get('idle') ?? gltf.animations[0] ?? new T.AnimationClip('idle', 1, [])
+      const clips = {} as Record<MixamoClipKey, T.AnimationClip>
+      for (const key of CLIP_KEYS) {
+        clips[key] = byName.get(key) ?? fallback
+      }
 
       preloaded.mixamo = { character: base, clips, scale, footOffset }
+      emit(88, 'Draco character rig & 7 animations decoded')
     } catch (err) {
-      console.error('Failed to preload Mixamo FBX bundle:', err)
+      console.warn('Draco GLB character failed to preload:', err)
+      preloaded.mixamo = null
+    } finally {
+      dracoLoader.dispose()
     }
 
     await Promise.all([physicsTask, mediaTask])

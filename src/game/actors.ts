@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   PI,
   TAU,
@@ -22,7 +23,7 @@ import {
   wire,
   type Paints,
 } from './graphics'
-import { UP, V } from './layout'
+import { V } from './layout'
 
 // The projector is a view model with its own depth buffer, not a physics body.
 // Its fixed focal length keeps the muzzle out of walls during a crossing.
@@ -287,141 +288,125 @@ export class Iris {
 
 export class Pilot {
   private root: T.Group
-  private pelvis: T.Group
-  private torso: T.Group
-  private head: T.Group
-  private ponytail: T.Group
-  private leftShoulder!: T.Group
-  private rightShoulder!: T.Group
-  private leftElbow!: T.Group
-  private rightElbow!: T.Group
-  private wrist!: T.Group
-  private gunGroup!: T.Group
+  private modelGroup: T.Group
+  private mixer: T.AnimationMixer | null = null
+  private actions: Record<string, T.AnimationAction> = {}
+  private bones: Record<string, T.Object3D> = {}
+  private gunGroup: T.Group | null = null
   private gunCoreMat: T.MeshBasicMaterial
-  private hips: T.Group[] = []
-  private knees: T.Group[] = []
-  private ankles: T.Group[] = []
+  private tmpQ1 = new T.Quaternion()
+  private tmpQ2 = new T.Quaternion()
+  private tmpE = new T.Euler(0, 0, 0, 'YXZ')
+  private thirdPerson = false
+  private loaded = false
   private wasGrounded = true
+  private airTime = 0
   private landDip = 0
   private recoil = 0
-  private airTime = 0
+  private idleWeight = 1
+  private walkWeight = 0
+  private runWeight = 0
 
-  constructor(scene: T.Scene, p: Paints) {
+  constructor(scene: T.Scene, private p: Paints) {
     this.root = group(scene)
-    this.pelvis = group(this.root, 0, 0.94, 0)
-
-    const skin = paint(0xdcb49a, 16, 0x3b2a20)
-    const hair = paint(0x1f1a18, 22, 0x3a322e)
-    const tankWhite = paint(0xf0f4f7, 28, 0x7a858d)
-    const suitOrange = paint(0xe86b1a, 24, 0x6b3a16)
-    const bootWhite = paint(0xe6ecf0, 62, 0x9aa4ac)
-    const darkCarbon = paint(0x1b2128, 48, 0x45505c)
+    this.modelGroup = group(this.root)
+    // Standard Mixamo rigs face +Z; rotate PI so character faces -Z (player forward)
+    this.modelGroup.rotation.y = PI
     this.gunCoreMat = solid(0x28aeff)
 
-    // Pelvis & tied orange Aperture jumpsuit waist
-    box(this.pelvis, suitOrange, 0.34, 0.16, 0.23, 0, 0, 0, 0.055)
-    box(this.pelvis, darkCarbon, 0.36, 0.048, 0.25, 0, 0.055, 0, 0.018)
-    // Tied jumpsuit sleeves around hips (classic Portal silhouette)
-    box(this.pelvis, suitOrange, 0.38, 0.075, 0.26, 0, 0.02, 0.01, 0.025)
+    const loader = new GLTFLoader()
+    loader.load(
+      './models/xbot.glb',
+      (gltf) => {
+        const model = gltf.scene
+        model.traverse((obj) => {
+          if ((obj as T.Mesh).isMesh) {
+            const m = obj as T.Mesh
+            m.frustumCulled = false
+            const mat = m.material as T.MeshStandardMaterial | undefined
+            if (mat && mat.name) {
+              if (mat.name.includes('Joints')) {
+                mat.color.setHex(0x1e252c)
+                mat.metalness = 0.55
+                mat.roughness = 0.42
+              } else {
+                mat.color.setHex(0xeaf0f4)
+                mat.metalness = 0.35
+                mat.roughness = 0.28
+              }
+            }
+          }
+          if (obj.name) {
+            // Three.js GLTFLoader strips colons from Mixamo bone names; index both normalized & raw
+            this.bones[obj.name] = obj
+            this.bones[obj.name.replace(/[:]/g, '')] = obj
+          }
+        })
 
-    // Upper Torso (articulated from pelvis)
-    const trunk = (this.torso = group(this.pelvis, 0, 0.08, 0))
-    // White Aperture athletic tank / vest
-    box(trunk, tankWhite, 0.36, 0.44, 0.22, 0, 0.25, 0, 0.07)
-    // Chest accent stripe & Aperture back module
-    box(trunk, darkCarbon, 0.26, 0.035, 0.23, 0, 0.36, 0, 0.012)
-    box(trunk, p.orange, 0.12, 0.025, 0.015, 0.06, 0.39, -0.112)
-    // Sleek back harness / posture brace
-    box(trunk, bootWhite, 0.22, 0.24, 0.065, 0, 0.28, 0.125, 0.024)
-    box(trunk, darkCarbon, 0.14, 0.14, 0.03, 0, 0.28, 0.155, 0.01)
-    box(trunk, this.gunCoreMat, 0.04, 0.08, 0.012, 0, 0.28, 0.172)
+        this.modelGroup.add(model)
 
-    // Neck & Head
-    drum(trunk, skin, 0.054, 0.11, 0, 0.51, 0, 0.062)
-    this.head = group(trunk, 0, 0.63, 0)
-    // Sculpted head + hair cap
-    orb(this.head, skin, 0.125, 0, 0, -0.01).scale.set(0.92, 1.08, 0.98)
-    orb(this.head, hair, 0.132, 0, 0.028, 0.018).scale.set(0.96, 1.02, 1.02)
-    // Sleek Aperture visor / eyes facing -Z (forward)
-    box(this.head, darkCarbon, 0.19, 0.052, 0.04, 0, 0.012, -0.105, 0.018)
-    box(this.head, this.gunCoreMat, 0.14, 0.014, 0.012, 0, 0.012, -0.126)
-    // Ponytail (animates with running & jumping!)
-    this.ponytail = group(this.head, 0, 0.04, 0.13)
-    drum(this.ponytail, p.orange, 0.036, 0.026, 0, 0, 0)
-    drum(this.ponytail, hair, 0.042, 0.24, 0, -0.11, 0.04, 0.022).rotation.x = 0.35
-
-    // Articulated Legs with Long-Fall Boots
-    for (const side of [-1, 1]) {
-      const hip = group(this.pelvis, 0.105 * side, -0.05, 0)
-      this.hips.push(hip)
-      // Upper thigh (orange jumpsuit)
-      drum(hip, suitOrange, 0.088, 0.41, 0, -0.2, 0, 0.072)
-      // Knee joint
-      const knee = group(hip, 0, -0.41, 0)
-      this.knees.push(knee)
-      orb(knee, darkCarbon, 0.072)
-      // Lower leg + Long-Fall Boot shin guard
-      drum(knee, suitOrange, 0.068, 0.22, 0, -0.11, 0, 0.06)
-      drum(knee, bootWhite, 0.066, 0.24, 0, -0.28, 0, 0.056)
-      box(knee, darkCarbon, 0.07, 0.24, 0.035, 0, -0.26, 0.062, 0.01)
-      // Ankle & Long-Fall Boot foot + spring heel
-      const ankle = group(knee, 0, -0.41, 0)
-      this.ankles.push(ankle)
-      box(ankle, bootWhite, 0.105, 0.08, 0.23, 0, -0.035, -0.04, 0.024)
-      box(ankle, darkCarbon, 0.11, 0.025, 0.24, 0, -0.075, -0.04, 0.01)
-      // Signature Portal heel spring blade
-      link(ankle, p.steel, 0.016, V(0, 0.12, 0.072), V(0, -0.068, 0.085), 0.012)
-    }
-
-    // Articulated Left & Right Arms
-    for (const side of [-1, 1]) {
-      const shoulder = group(trunk, 0.225 * side, 0.41, 0)
-      if (side === -1) this.leftShoulder = shoulder
-      else this.rightShoulder = shoulder
-      orb(shoulder, skin, 0.064)
-      drum(shoulder, skin, 0.056, 0.27, 0, -0.135, 0, 0.048)
-
-      const elbow = group(shoulder, 0, -0.27, 0)
-      if (side === -1) this.leftElbow = elbow
-      else this.rightElbow = elbow
-      orb(elbow, skin, 0.05)
-      drum(elbow, skin, 0.048, 0.25, 0, -0.125, 0, 0.04)
-      // Aperture wrist cuff & glove
-      drum(elbow, darkCarbon, 0.048, 0.07, 0, -0.22, 0, 0.045)
-      orb(elbow, darkCarbon, 0.048, 0, -0.27, 0)
-
-      if (side === 1) {
-        // Right wrist + detailed attached 3D Aperture Portal Gun!
-        const wrist = (this.wrist = group(elbow, 0, -0.27, -0.02))
-        const gun = (this.gunGroup = group(wrist, 0, 0.02, -0.06))
-        // Ergonomic white rear shell
-        box(gun, darkCarbon, 0.072, 0.11, 0.14, 0, -0.02, -0.04, 0.018)
-        axle(gun, p.white, 0.098, 0.34, 0, 0.055, -0.15, 0.084)
-        // Glowing Portal Energy Core on top + glass chamber
-        ring(gun, this.gunCoreMat, 0.054, 0.014, 0, 0.148, -0.15).rotation.x = PI / 2
-        axle(gun, this.gunCoreMat, 0.048, 0.11, 0, 0.055, -0.34)
-        // Black barrel & emitter ring
-        axle(gun, darkCarbon, 0.072, 0.24, 0, 0.055, -0.45, 0.06)
-        ring(gun, this.gunCoreMat, 0.072, 0.011, 0, 0.055, -0.55)
-        // Top black hoses
-        link(gun, darkCarbon, 0.012, V(0.05, 0.12, -0.06), V(0.04, 0.12, -0.34), 0.01)
-        link(gun, darkCarbon, 0.012, V(-0.05, 0.12, -0.06), V(-0.04, 0.12, -0.34), 0.01)
-        // 3 articulated Portal Gun emitter prongs
-        for (let j = 0; j < 3; j++) {
-          const prong = group(gun, 0, 0.055, -0.53)
-          prong.rotation.z = (j * TAU) / 3 + PI / 6
-          link(prong, p.steel, 0.012, V(0, 0.068, 0), V(0, 0.125, -0.11), 0.009)
-          link(prong, p.white, 0.01, V(0, 0.125, -0.11), V(0, 0.095, -0.21), 0.007)
+        // Setup AnimationMixer with real Mixamo animations (idle, walk, run)
+        this.mixer = new T.AnimationMixer(model)
+        for (const clip of gltf.animations) {
+          const action = this.mixer.clipAction(clip)
+          action.enabled = true
+          action.setEffectiveTimeScale(1)
+          action.setEffectiveWeight(clip.name === 'idle' ? 1 : 0)
+          action.play()
+          this.actions[clip.name] = action
         }
-      }
-    }
 
-    this.setThirdPerson(false)
+        // Attach detailed 3D Aperture Portal Gun directly to Mixamo RightHand bone!
+        const rightHand = this.bones['mixamorigRightHand']
+        if (rightHand) {
+          const mount = new T.Group()
+          // Mixamo Armature is scaled 0.01 (cm -> m), so scale mount by 100 to author gun in meters
+          mount.scale.setScalar(100)
+          mount.position.set(0, 6, 2)
+          rightHand.add(mount)
+          this.buildPortalGun(mount)
+        }
+
+        this.loaded = true
+        this.applyLayer()
+      },
+      undefined,
+      (err) => {
+        console.error('Failed to load Mixamo Xbot.glb:', err)
+      },
+    )
+  }
+
+  private buildPortalGun(parent: T.Group) {
+    const p = this.p
+    const darkCarbon = paint(0x1b2128, 48, 0x45505c)
+    const gun = (this.gunGroup = group(parent, 0, 0, 0))
+    gun.position.set(0, 0, 0)
+
+    box(gun, darkCarbon, 0.08, 0.12, 0.16, 0, -0.02, -0.04, 0.018)
+    axle(gun, p.white, 0.11, 0.38, 0, 0.055, -0.17, 0.092)
+    ring(gun, this.gunCoreMat, 0.062, 0.016, 0, 0.158, -0.17).rotation.x = PI / 2
+    axle(gun, this.gunCoreMat, 0.056, 0.12, 0, 0.055, -0.37)
+    axle(gun, darkCarbon, 0.08, 0.26, 0, 0.055, -0.5, 0.066)
+    ring(gun, this.gunCoreMat, 0.08, 0.013, 0, 0.055, -0.61)
+    link(gun, darkCarbon, 0.014, V(0.058, 0.13, -0.06), V(0.046, 0.13, -0.37), 0.011)
+    link(gun, darkCarbon, 0.014, V(-0.058, 0.13, -0.06), V(-0.046, 0.13, -0.37), 0.011)
+    for (let j = 0; j < 3; j++) {
+      const prong = group(gun, 0, 0.055, -0.59)
+      prong.rotation.z = (j * TAU) / 3 + PI / 6
+      link(prong, p.steel, 0.014, V(0, 0.075, 0), V(0, 0.138, -0.12), 0.01)
+      link(prong, p.white, 0.012, V(0, 0.138, -0.12), V(0, 0.105, -0.23), 0.008)
+    }
+  }
+
+  private applyLayer() {
+    const layer = this.thirdPerson ? 0 : 1
+    this.root.traverse((o) => o.layers.set(layer))
   }
 
   setThirdPerson(enabled: boolean) {
-    const layer = enabled ? 0 : 1
-    this.root.traverse((o) => o.layers.set(layer))
+    this.thirdPerson = enabled
+    this.applyLayer()
   }
 
   triggerFire(colorIndex: number) {
@@ -434,94 +419,89 @@ export class Pilot {
     velocity: T.Vector3,
     yaw: number,
     pitch: number,
-    cycle: number,
+    _cycle: number,
     speed: number,
     ground: boolean,
-    time: number,
+    _time: number,
     dt: number,
     carrying = false,
   ) {
-    // Landing impact crouch impulse
     if (ground && !this.wasGrounded && this.airTime > 0.14) {
       this.landDip = Math.min(0.16, this.airTime * 0.28)
     }
     this.wasGrounded = ground
     this.airTime = ground ? 0 : this.airTime + dt
-    this.landDip = T.MathUtils.damp(this.landDip, 0, 12, dt)
+    this.landDip = T.MathUtils.damp(this.landDip, 0, 10, dt)
     this.recoil = T.MathUtils.damp(this.recoil, 0, 14, dt)
 
-    this.root.position.set(pos.x, pos.y - 0.9, pos.z)
+    this.root.position.set(pos.x, pos.y - 0.9 - this.landDip * 0.4, pos.z)
     this.root.rotation.y = yaw
 
+    if (!this.loaded || !this.mixer) return
+
+    // Always keep total animation weight = 1.0 (never blend into bind-pose A-pose!)
     const horizSpeed = Math.hypot(velocity.x, velocity.z)
-    const motion =
-      horizSpeed > 0.08
-        ? V(velocity.x, 0, velocity.z).divideScalar(horizSpeed).applyAxisAngle(UP, -yaw)
-        : V(0, 0, -1)
-    const breath = Math.sin(time * 2.6)
-    const runBlend = Math.min(1, speed)
+    const targetRun = ground && horizSpeed > 3.2 ? 1 : !ground ? 1 : 0
+    const targetWalk = ground && horizSpeed > 0.25 && horizSpeed <= 3.2 ? 1 : 0
+    const targetIdle = ground && horizSpeed <= 0.25 ? 1 : 0
 
-    // Pelvis vertical bounce + landing crouch + airborne tuck
-    const walkBob = ground ? Math.abs(Math.sin(cycle)) * 0.045 * runBlend : 0.03
-    this.pelvis.position.y = 0.94 + walkBob - this.landDip + 0.006 * breath
-    this.pelvis.rotation.y = ground ? Math.sin(cycle) * 0.11 * runBlend : 0
-    this.pelvis.rotation.z = ground ? -motion.x * 0.06 * runBlend : 0
+    this.idleWeight = T.MathUtils.damp(this.idleWeight, targetIdle, 10, dt)
+    this.walkWeight = T.MathUtils.damp(this.walkWeight, targetWalk, 10, dt)
+    this.runWeight = T.MathUtils.damp(this.runWeight, targetRun, 10, dt)
 
-    // Torso lean & counter-twist
-    this.torso.rotation.x = ground ? -0.06 * runBlend - this.landDip * 0.9 : 0.14
-    this.torso.rotation.y = ground ? -Math.sin(cycle) * 0.14 * runBlend : 0
-    this.head.rotation.x = T.MathUtils.clamp(pitch * 0.72, -0.75, 0.75) + 0.015 * breath
-    this.ponytail.rotation.x = 0.12 + (ground ? 0.28 * runBlend + Math.sin(cycle * 2) * 0.14 * runBlend : 0.52)
+    const sum = Math.max(0.001, this.idleWeight + this.walkWeight + this.runWeight)
+    this.actions['idle']?.setEffectiveWeight(this.idleWeight / sum)
+    this.actions['walk']?.setEffectiveWeight(this.walkWeight / sum)
+    this.actions['run']?.setEffectiveWeight(this.runWeight / sum)
 
-    // Legs: smooth walk/run/strafe vs dynamic jump/fall pose
-    for (let i = 0; i < 2; i++) {
-      const side = i === 0 ? -1 : 1
-      const phase = cycle + i * PI
-      const swing = Math.sin(phase) * runBlend
-      const lift = Math.max(0, Math.cos(phase)) * runBlend
+    if (this.actions['walk']) this.actions['walk'].setEffectiveTimeScale(Math.max(0.75, speed * 1.15))
+    if (this.actions['run']) this.actions['run'].setEffectiveTimeScale(ground ? Math.max(0.85, speed * 1.05) : 0.2)
 
-      if (ground) {
-        const forwardSwing = -swing * motion.z * 0.68
-        const sideSwing = swing * motion.x * 0.42
-        this.hips[i].rotation.x = forwardSwing + this.landDip * 1.4
-        this.hips[i].rotation.z = sideSwing
-        this.knees[i].rotation.x = -Math.max(0, -forwardSwing * 0.95 + lift * 0.65) - this.landDip * 2.4
-        this.ankles[i].rotation.x = Math.max(-0.35, -this.knees[i].rotation.x * 0.45)
-      } else {
-        // Dynamic airborne jump / fall pose
-        const rising = velocity.y > 0.5
-        this.hips[i].rotation.x = i === 0 ? (rising ? 0.68 : 0.42) : rising ? -0.34 : -0.18
-        this.hips[i].rotation.z = side * 0.09
-        this.knees[i].rotation.x = i === 0 ? -0.95 : -0.58
-        this.ankles[i].rotation.x = 0.28
+    this.mixer.update(dt)
+
+    // Upper-body look & right-arm Portal Gun aiming on top of Mixamo skeleton
+    const aimPitch = T.MathUtils.clamp(pitch, -1.0, 1.0)
+    const head = this.bones['mixamorigHead']
+    if (head) head.rotation.x -= aimPitch * 0.55
+
+    const rightArm = this.bones['mixamorigRightArm']
+    const rightForeArm = this.bones['mixamorigRightForeArm']
+    const rightHand = this.bones['mixamorigRightHand']
+    if (rightArm && rightForeArm) {
+      // Natural right-side ready stance (arm forward-right at chest/hip height, never sideways or crossing chest)
+      rightArm.rotation.set(0.88 - aimPitch * 0.45, -0.15, -0.45)
+      rightForeArm.rotation.set(0.32, 0.28, -0.35)
+    }
+    if (rightHand && this.gunGroup) {
+      // Update skeleton world matrices and lock Portal Gun orientation dead-straight along player (yaw, pitch)!
+      this.root.updateMatrixWorld(true)
+      rightHand.getWorldQuaternion(this.tmpQ1).invert()
+      this.tmpE.set(aimPitch + this.recoil * 0.14, yaw, 0, 'YXZ')
+      this.tmpQ2.setFromEuler(this.tmpE)
+      this.gunGroup.quaternion.copy(this.tmpQ1).multiply(this.tmpQ2)
+      this.gunGroup.position.set(0, 0, this.recoil * 0.05)
+    }
+
+    if (carrying) {
+      const leftArm = this.bones['mixamorigLeftArm']
+      const leftForeArm = this.bones['mixamorigLeftForeArm']
+      if (leftArm && leftForeArm) {
+        leftArm.rotation.set(1.05 - aimPitch * 0.5, -0.15, 1.2)
+        leftForeArm.rotation.set(0.22, 0, 0.25)
       }
     }
 
-    // Left arm: counter-swing while walking, balance in air, or reach forward when carrying cube
-    if (carrying) {
-      this.leftShoulder.rotation.x = 0.85 + pitch * 0.45
-      this.leftShoulder.rotation.z = -0.18
-      this.leftElbow.rotation.x = 0.52
-    } else if (ground) {
-      const armSwing = Math.sin(cycle) * runBlend
-      this.leftShoulder.rotation.x = 0.12 - armSwing * 0.48 * motion.z + 0.02 * breath
-      this.leftShoulder.rotation.z = -0.08 - 0.03 * runBlend
-      this.leftElbow.rotation.x = 0.28 + Math.max(0, -armSwing) * 0.35
-    } else {
-      this.leftShoulder.rotation.x = 0.52
-      this.leftShoulder.rotation.z = -0.34
-      this.leftElbow.rotation.x = 0.45
+    // Dynamic airborne jump / fall Mixamo leg pose (keep natural Mixamo run left arm — never T-pose!)
+    if (!ground) {
+      const rising = velocity.y > 0.4
+      const lUp = this.bones['mixamorigLeftUpLeg']
+      const lLeg = this.bones['mixamorigLeftLeg']
+      const rUp = this.bones['mixamorigRightUpLeg']
+      const rLeg = this.bones['mixamorigRightLeg']
+      if (lUp) lUp.rotation.x = rising ? -0.75 : -0.45
+      if (lLeg) lLeg.rotation.x = rising ? 1.15 : 0.7
+      if (rUp) rUp.rotation.x = rising ? 0.32 : 0.16
+      if (rLeg) rLeg.rotation.x = rising ? 0.52 : 0.38
     }
-
-    // Right arm: steadily aiming the attached Portal Gun dead-level with camera pitch + recoil kickback
-    const aimPitch = T.MathUtils.clamp(pitch, -1.05, 1.05)
-    const shoulderX = 0.54 + aimPitch * 0.55 + this.recoil * 0.16 + (ground ? Math.sin(cycle) * 0.05 * runBlend : 0.06)
-    const elbowX = 0.68 + this.recoil * 0.12
-    this.rightShoulder.rotation.x = shoulderX
-    this.rightShoulder.rotation.z = carrying ? 0.16 : 0.08
-    this.rightElbow.rotation.x = elbowX
-    // Cancel parent shoulder+elbow pitch so the Portal Gun barrel aligns straight along aimPitch
-    this.wrist.rotation.x = aimPitch - (shoulderX + elbowX) + this.recoil * 0.14
-    this.gunGroup.position.z = -0.04 + this.recoil * 0.055
   }
 }

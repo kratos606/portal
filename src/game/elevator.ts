@@ -84,6 +84,25 @@ export class Elevator {
     box(staticParts, p.black, 2.2, 0.08, 1.1, 0, 3.76, -1.8)
     box(staticParts, p.lamp, 2.0, 0.04, 0.85, 0, 3.72, -1.8)
 
+    // Solid Aperture bulkhead sealing the entire vestibule front around the circular doorway (r = 1.71, y = 1.46)
+    // Eliminates all rectangular gaps & backface-culled wall bleed around the circular airlock frame!
+    const bulkheadShape = new T.Shape()
+    bulkheadShape.moveTo(-2.46, -0.06)
+    bulkheadShape.lineTo(2.46, -0.06)
+    bulkheadShape.lineTo(2.46, 3.96)
+    bulkheadShape.lineTo(-2.46, 3.96)
+    bulkheadShape.closePath()
+    const doorHole = new T.Path()
+    doorHole.absarc(0, 1.46, 1.71, 0, TAU, true)
+    bulkheadShape.holes.push(doorHole)
+    const bulkheadMat = new T.MeshPhongMaterial({
+      color: 0x202830,
+      specular: 0x353f49,
+      shininess: 35,
+      side: T.DoubleSide,
+    })
+    mesh(staticParts, new T.ShapeGeometry(bulkheadShape, 48), bulkheadMat, 0, 0, -0.14)
+
     // 2. Aperture Emancipation Grill pylons at z = -1.25 (on exit chamberlock only)
     if (role === 'exit') {
       for (const side of [-1, 1]) {

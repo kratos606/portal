@@ -3,7 +3,6 @@ import {
   PI,
   batch,
   box,
-  drum,
   group,
   haze,
   ink,
@@ -61,8 +60,8 @@ export function targetMark(ctx: CanvasRenderingContext2D) {
   ctx.fillRect(-6, -6, 12, 12)
 }
 
-// Bake cavity occlusion and pools of light into a subdivided surface. The cost
-// stays independent of the number of ceiling fixtures and virtual cameras.
+// Bake cavity occlusion and pools of light into a subdivided surface, enhanced with
+// tangent-space normal maps for crisp panel bevels, rivets, and brushed steel relief.
 export class Architecture {
   readonly gatePositions = [V(0, -60), V(0, -60)]
   readonly gateNormals = [V(0, 1, 0), V(0, 1, 0)]
@@ -76,15 +75,19 @@ export class Architecture {
     const trim = group(root)
     const { index, gallery, gap, panels, solids, entry, exit, cake } = layout
     const materials = new Map<T.Texture, T.ShaderMaterial>()
+    const normalFor = (tex: T.Texture) =>
+      tex === maps.panel ? maps.panelNormal : tex === maps.steel ? maps.steelNormal : maps.floorNormal
     const gatePositions = this.gatePositions
     const gateNormals = this.gateNormals
     function architecture(tex: T.Texture) {
       const mat = new T.ShaderMaterial({
         uniforms: {
           tiles: { value: tex },
+          normalMap: { value: normalFor(tex) },
           aperture: { value: gatePositions },
           apertureNormal: { value: gateNormals },
           floorPlane: { value: tex === maps.floor },
+          steelSurface: { value: tex === maps.steel },
         },
         vertexShader: `attribute vec3 color;
           uniform vec3 aperture[2];
@@ -103,7 +106,7 @@ export class Architecture {
               float sheen = pow(1. - abs(eye.y), 2.);
               vec2 off = abs(spot-vec2(2.2, -2.4));
               float sky = exp(-0.23 * length(max(vec2(0.),off - vec2(2.,2.))));
-              light += vec3(.75,.91,1.) * (sky * .45 + .27 * sheen);
+              light += vec3(.75,.91,1.) * (sky * .42 + .24 * sheen);
             }
             for(int i = 0; i < 2; i++) {
               vec3 ray = aperture[i] - point;
@@ -125,10 +128,18 @@ export class Architecture {
             glow += vec3(.29,.36,.49) * min(.14,length(point-cameraPosition)*.002);
           }`,
         fragmentShader: `uniform sampler2D tiles;
+          uniform sampler2D normalMap;
+          uniform bool steelSurface;
           varying vec2 st; varying vec3 light; varying vec3 glow;
           void main() {
             vec3 tile = texture2D(tiles, st).rgb;
-            gl_FragColor = vec4(light * tile + glow,1.);
+            vec3 n = normalize(texture2D(normalMap, st).xyz * 2.0 - 1.0);
+            vec3 keyDir = normalize(vec3(0.28, 0.48, 0.83));
+            float ndl = clamp(dot(n, keyDir), 0.0, 1.0);
+            float relief = mix(0.86, 1.14, ndl);
+            vec3 halfVec = normalize(keyDir + vec3(0.0, 0.0, 1.0));
+            float spec = pow(max(dot(n, halfVec), 0.0), steelSurface ? 28.0 : 18.0) * (steelSurface ? 0.14 : 0.05);
+            gl_FragColor = vec4(light * tile * relief + vec3(spec) * light + glow, 1.);
             #include <colorspace_fragment>
           }`,
       })
@@ -158,8 +169,9 @@ export class Architecture {
       geo.applyQuaternion(rot)
       geo.translate(pos.x, pos.y, pos.z)
       const { position, uv } = geo.attributes
-      const nx = Math.max(1, Math.round(width / scale)),
-        ny = Math.max(1, Math.round(height / scale))
+      // Generated textures are crisp 2x2 modular grids, so divide UV repeats cleanly by 2
+      const nx = Math.max(1, Math.round(width / (scale * 1.9))),
+        ny = Math.max(1, Math.round(height / (scale * 1.9)))
       const colors = new Float32Array(position.count * 3)
       const v = V()
       for (let j = 0; j < position.count; j++) {
@@ -169,34 +181,34 @@ export class Architecture {
         v.fromBufferAttribute(position, j)
         const { x, y, z } = v
         const corner = Math.min(Math.min(a, 1 - a) * width, Math.min(b, 1 - b) * height)
-        const ao = 0.62 + 0.38 * (1 - Math.exp(-corner * 4.7))
+        const ao = 0.68 + 0.32 * (1 - Math.exp(-corner * 4.7))
         const lightwell = Math.exp(-0.021 * ((x - 2 - (10 - y) * -0.4) ** 2 + (z + 2.35) ** 2))
         const bars = Math.exp(-0.57 * (Math.abs(x) - 7.35) ** 2)
-        const pools = 0.61 + 0.13 * Math.cos(z * 1.2) + 0.25 * bars + 0.35 * lightwell
+        const pools = 0.64 + 0.12 * Math.cos(z * 1.2) + 0.24 * bars + 0.34 * lightwell
         let light =
           gain *
           ao *
-          (normal.y === 1 ? pools + 0.17 : 0.88 + 0.07 * Math.cos(x * 1.2) + 0.19 * bars + 0.1 * Math.sin(y * 1.9))
+          (normal.y === 1 ? pools + 0.16 : 0.9 + 0.06 * Math.cos(x * 1.2) + 0.18 * bars + 0.09 * Math.sin(y * 1.9))
         if (normal.y === 1) {
           for (const obj of occluders) {
             const distance = obj.bounds.distanceToPoint(v)
-            light *= 1 - 0.53 * Math.exp(-1.73 * distance)
+            light *= 1 - 0.5 * Math.exp(-1.73 * distance)
             const off = obj.bounds.distanceToPoint(v.set(x + 0.67, y, z - 0.4))
-            light *= 1 - 0.31 * Math.exp(-off)
+            light *= 1 - 0.28 * Math.exp(-off)
             v.set(x, y, z)
           }
         } else if (normal.y === 0) {
           const ground = gap && z <= gap[0] + 0.04 ? gallery : 0
           light *=
-            y < ground ? Math.max(0.028, 0.63 - (ground - y) * 0.13) : 1 - 0.5 * Math.exp(-3.25 * (y - ground))
+            y < ground ? Math.max(0.04, 0.65 - (ground - y) * 0.13) : 1 - 0.42 * Math.exp(-3.25 * (y - ground))
         }
         if (normal.y === 1 && z < 0 && x < 3 && x > -6) {
           const stripe = Math.min(1, (x + 6) * 3, (3 - x) * 3, -z * 3)
-          light += (0.15 + 0.08 * Math.tanh(3 * Math.sin(3.15 * x + z * 0.55))) * stripe
+          light += (0.14 + 0.07 * Math.tanh(3 * Math.sin(3.15 * x + z * 0.55))) * stripe
         }
-        colors[j * 3] = light * 0.87
+        colors[j * 3] = light * 0.89
         colors[j * 3 + 1] = light * 0.98
-        colors[j * 3 + 2] = light * 1.085
+        colors[j * 3 + 2] = light * 1.07
       }
       geo.setAttribute('color', new T.BufferAttribute(colors, 3))
       mesh(root, geo, materials.get(tex) || architecture(tex))
@@ -208,11 +220,11 @@ export class Architecture {
       const doorTop = door.y + 3.15
       const leftW = door.x - doorHalfW - -X
       const rightW = X - (door.x + doorHalfW)
-      surface(maps.steel, leftW, H, V(-X + leftW / 2, H / 2, wallZ), normal, 1.33, 0.66)
-      surface(maps.steel, rightW, H, V(door.x + doorHalfW + rightW / 2, H / 2, wallZ), normal, 1.33, 0.66)
-      surface(maps.steel, doorHalfW * 2, H - doorTop, V(door.x, (doorTop + H) / 2, wallZ), normal, 1.33, 0.66)
+      surface(maps.steel, leftW, H, V(-X + leftW / 2, H / 2, wallZ), normal, 1.33, 0.72)
+      surface(maps.steel, rightW, H, V(door.x + doorHalfW + rightW / 2, H / 2, wallZ), normal, 1.33, 0.72)
+      surface(maps.steel, doorHalfW * 2, H - doorTop, V(door.x, (doorTop + H) / 2, wallZ), normal, 1.33, 0.72)
       if (doorBot > 0) {
-        surface(maps.steel, doorHalfW * 2, doorBot, V(door.x, doorBot / 2, wallZ), normal, 1.33, 0.66)
+        surface(maps.steel, doorHalfW * 2, doorBot, V(door.x, doorBot / 2, wallZ), normal, 1.33, 0.72)
       }
     }
 
@@ -225,7 +237,7 @@ export class Architecture {
         if (gap) {
           const sign = z < 0 ? 1 : -1
           const edge = z + (sign * d) / 2
-          surface(maps.steel, w, h, V(0, y, edge), sign === 1 ? FRONT : BACK, 1.4)
+          surface(maps.steel, w, h, V(0, y, edge), sign === 1 ? FRONT : BACK, 1.4, 0.75)
           box(trim, p.edge, w, 0.2, 0.19, 0, top - 0.094, edge)
           box(trim, p.black, w, 0.01, 0.215, 0, top + 0.006, edge - sign * 0.26)
           for (let i = 0; i < 50; i++) {
@@ -237,11 +249,11 @@ export class Architecture {
         }
       } else if (s.kind === 'pier') {
         const top = y + h / 2
-        surface(maps.steel, w, h, V(x, y, z + d / 2), FRONT, 1.35)
-        surface(maps.steel, w, h, V(x, y, z - d / 2), BACK, 1.35)
-        surface(maps.steel, d, h, V(x + w / 2, y, z), RIGHT, 1.35)
-        surface(maps.steel, d, h, V(x - w / 2, y, z), LEFT, 1.35)
-        surface(maps.steel, w, d, V(x, top, z), UP, 1.35)
+        surface(maps.steel, w, h, V(x, y, z + d / 2), FRONT, 1.35, 0.75)
+        surface(maps.steel, w, h, V(x, y, z - d / 2), BACK, 1.35, 0.75)
+        surface(maps.steel, d, h, V(x + w / 2, y, z), RIGHT, 1.35, 0.75)
+        surface(maps.steel, d, h, V(x - w / 2, y, z), LEFT, 1.35, 0.75)
+        surface(maps.steel, w, d, V(x, top, z), UP, 1.35, 0.75)
         for (const dir of [-1, 1]) {
           box(trim, p.steel, 0.11, top, d + 0.08, x + dir * (w / 2 - 0.03), top / 2, z)
           box(trim, p.lamp, 0.06, 3.85, 0.08, x + dir * (w / 2 - 0.03), 2.12, z + d / 2 + 0.028)
@@ -265,36 +277,25 @@ export class Architecture {
         V(X * dir, gap ? 2 : H / 2, 0),
         dir < 0 ? RIGHT : LEFT,
         1.32,
-        0.75,
+        0.78,
       )
       if (dir < 0) {
         if (!cake) splitZWall(exit, -Z, FRONT)
-        else surface(maps.steel, 2 * X, H, V(0, 5, -Z), FRONT, 1.33, 0.66)
+        else surface(maps.steel, 2 * X, H, V(0, 5, -Z), FRONT, 1.33, 0.72)
       } else {
         splitZWall(entry, Z, BACK)
       }
-      for (const end of [-1, 1]) {
-        const x = dir * (X - 0.39),
-          z = end * (Z - 0.39)
-        box(trim, p.edge, 0.67, H, 0.71, x, H / 2, z)
-        box(trim, p.gray, 0.16, H, 0.16, x - dir * 0.326, H / 2, z - end * 0.33)
-        box(trim, p.lamp, 0.074, 5.2, 0.042, x - dir * 0.14, 4.1, z - end * 0.36)
-      }
-      for (const z of [-9.7, 9.7]) {
-        box(trim, p.black, 0.28, H, 0.42, dir * 9.89, 5, z)
-        drum(trim, p.steel, 0.14, H, dir * 9.69, 5, z + 0.29)
-      }
       const x = dir * (X - 0.015)
-      surface(maps.panel, 20, 3.6, V(x, 6.4, 0), dir < 0 ? RIGHT : LEFT, 1.82, 0.53)
-      box(trim, p.edge, 0.3, 0.2, 21, x - dir * 0.09, 4.5, 0)
-      box(trim, p.gray, 0.12, 0.096, 21, x - dir * 0.24, 4.48, 0)
-      box(trim, p.steel, 0.25, 0.22, 20, dir * 9.72, 8.17, 0)
+      surface(maps.panel, 20, 3.6, V(x, 6.4, 0), dir < 0 ? RIGHT : LEFT, 1.82, 0.56)
+      box(trim, p.edge, 0.24, 0.18, 22, x - dir * 0.08, 4.5, 0)
+      box(trim, p.gray, 0.1, 0.08, 22, x - dir * 0.2, 4.48, 0)
+      box(trim, p.steel, 0.22, 0.2, 22, dir * 9.78, 8.17, 0)
       for (let k = -2; k <= 2; k++) {
-        box(trim, p.lamp, 0.03, 0.052, 2.45, x - dir * 0.31, 4.48, k * 4.18)
+        box(trim, p.lamp, 0.03, 0.052, 2.45, x - dir * 0.26, 4.48, k * 4.18)
       }
     }
 
-    surface(maps.steel, 20, 22, V(0, H, 0), DOWN, 1.34)
+    surface(maps.steel, 20, 22, V(0, H, 0), DOWN, 1.34, 0.75)
     if (!cake) {
       const top = 4.55 + gallery
       const size = Math.min(4.45, H - top)
@@ -312,7 +313,7 @@ export class Architecture {
     const marker = ink(256, 256, targetMark)
     for (const face of panels) {
       const { width, height, pos, normal, rotation } = face
-      surface(maps.panel, width, height, pos, normal, 1.96, 1.11)
+      surface(maps.panel, width, height, pos, normal, 1.96, 1.06)
       const frame = group(trim)
       frame.quaternion.copy(rotation)
       frame.position.copy(pos)
@@ -347,8 +348,9 @@ export class Architecture {
       box(trim, p.edge, 20, 0.32, 0.34, 0, 9.49, z)
       box(trim, p.steel, 20, 0.07, 0.43, 0, 9.31, z)
       for (const sign of [-1, 1]) {
+        // Sleek single recessed frosted diffuser lamp (eliminates thin-gap aliasing lines)
         box(trim, p.black, 1.13, 0.23, 4.12, sign * 7.45, 9.21, z)
-        for (let n = -1; n <= 1; n++) box(trim, whiteLight, 0.29, 0.15, 3.94, sign * 7.45 + n * 0.334, 9.11, z)
+        box(trim, whiteLight, 0.96, 0.12, 3.94, sign * 7.45, 9.12, z)
         if (i === 2) continue
         wire(
           trim,

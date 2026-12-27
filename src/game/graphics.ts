@@ -31,17 +31,24 @@ export type Paints = ReturnType<typeof palette>
 
 export async function loadMaps(renderer: T.WebGLRenderer, lightweight: boolean) {
   const loader = new T.TextureLoader()
-  const [panel, steel, floor] = await Promise.all(
-    ['panel', 'steel', 'floor'].map(async (name) => {
-      const tex = await loader.loadAsync(`./images/${name}.jpg`)
-      tex.colorSpace = T.SRGBColorSpace
-      tex.wrapS = tex.wrapT = T.RepeatWrapping
-      tex.anisotropy = lightweight ? 1 : Math.min(16, renderer.capabilities.getMaxAnisotropy())
-      tex.userData.shared = true
-      return tex
-    }),
-  )
-  return { panel, steel, floor }
+  const maxAniso = lightweight ? 1 : Math.min(16, renderer.capabilities.getMaxAnisotropy())
+  const load = async (file: string, srgb: boolean) => {
+    const tex = await loader.loadAsync(`./images/${file}.jpg`)
+    tex.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace
+    tex.wrapS = tex.wrapT = T.RepeatWrapping
+    tex.anisotropy = maxAniso
+    tex.userData.shared = true
+    return tex
+  }
+  const [panel, steel, floor, panelNormal, steelNormal, floorNormal] = await Promise.all([
+    load('panel', true),
+    load('steel', true),
+    load('floor', true),
+    load('panel_normal', false),
+    load('steel_normal', false),
+    load('floor_normal', false),
+  ])
+  return { panel, steel, floor, panelNormal, steelNormal, floorNormal }
 }
 export type Maps = Awaited<ReturnType<typeof loadMaps>>
 

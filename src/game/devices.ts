@@ -376,12 +376,12 @@ function airlock(
   if (role === 'entry') frame.rotation.y = PI
   const portal = group(frame)
 
-  // Airtight rectangular-to-circular wall seal (double-sided so corners are sealed from inside the elevator too)
+  // Recessed rectangular-to-circular wall seal (sits behind wall face at z = -0.04 so zero dark square pokes into the chamber)
   const wallMask = new T.Shape()
-  wallMask.moveTo(-1.75, -1.46)
-  wallMask.lineTo(1.75, -1.46)
-  wallMask.lineTo(1.75, 1.76)
-  wallMask.lineTo(-1.75, 1.76)
+  wallMask.moveTo(-1.68, -1.46)
+  wallMask.lineTo(1.68, -1.46)
+  wallMask.lineTo(1.68, 1.72)
+  wallMask.lineTo(-1.68, 1.72)
   wallMask.closePath()
   const hole = new T.Path()
   hole.absarc(0, 0, 1.72, 0, PI * 2, true)
@@ -392,9 +392,9 @@ function airlock(
     shininess: 35,
     side: T.DoubleSide,
   })
-  mesh(portal, new T.ShapeGeometry(wallMask, 48), maskMat, 0, 0, -0.02)
+  mesh(portal, new T.ShapeGeometry(wallMask, 48), maskMat, 0, 0, -0.04)
 
-  // Hollow circular airlock frame so the open doorway reveals the chamberlock & elevator behind it
+  // Hollow circular airlock frame
   mesh(portal, new T.RingGeometry(1.72, 2.12, 56), p.black, 0, 0, 0.11)
   mesh(portal, new T.RingGeometry(1.74, 2.02, 56), p.steel, 0, 0, 0.14)
   mesh(portal, new T.RingGeometry(1.72, 1.88, 56), p.rubber, 0, 0, 0.17)

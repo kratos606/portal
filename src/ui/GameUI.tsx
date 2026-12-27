@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from 'react'
+import { useEffect, useState, type PointerEvent } from 'react'
 import {
   ArrowRight,
   ArrowUp,
@@ -6,6 +6,8 @@ import {
   FolderOpen,
   Hand,
   Lightbulb,
+  Maximize2,
+  Minimize2,
   MouseLeft,
   MouseRight,
   Pause,
@@ -80,6 +82,43 @@ function TouchControls({ game, carrying }: { game: Session; carrying: boolean })
 export function GameHud({ hud, touch, game, level, captured, captions, pause }: HudProps) {
   const info = chambers[level]
   const cake = level === lastTest
+  const [full, setFull] = useState(() => !!document.fullscreenElement)
+
+  useEffect(() => {
+    const sync = () =>
+      setFull(!!(document.fullscreenElement || (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement))
+    document.addEventListener('fullscreenchange', sync)
+    document.addEventListener('webkitfullscreenchange', sync)
+    return () => {
+      document.removeEventListener('fullscreenchange', sync)
+      document.removeEventListener('webkitfullscreenchange', sync)
+    }
+  }, [])
+
+  function toggleFullscreen() {
+    const doc = document as unknown as {
+      fullscreenElement?: Element
+      webkitFullscreenElement?: Element
+      exitFullscreen?: () => Promise<void>
+      webkitExitFullscreen?: () => void
+    }
+    const root = document.documentElement as unknown as {
+      requestFullscreen?: () => Promise<void>
+      webkitRequestFullscreen?: () => void
+    }
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) void doc.exitFullscreen().catch(() => {})
+        else doc.webkitExitFullscreen?.()
+      } else {
+        if (root.requestFullscreen) void root.requestFullscreen().catch(() => {})
+        else root.webkitRequestFullscreen?.()
+      }
+    } catch {
+      /* Ignore fullscreen restrictions on unsupported browsers. */
+    }
+  }
+
   return (
     <div className={'hud absolute inset-0 pointer-events-none ' + (touch ? 'mobile' : '')}>
       <header className="hud-head flex items-start justify-between">
@@ -91,6 +130,15 @@ export function GameHud({ hud, touch, game, level, captured, captions, pause }: 
           </div>
         </div>
         <div className="hud-tools flex items-center">
+          <button
+            title={full ? 'Exit fullscreen' : 'Fullscreen'}
+            aria-label={full ? 'Exit fullscreen' : 'Fullscreen'}
+            aria-pressed={full}
+            onClick={toggleFullscreen}
+          >
+            {full ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {!touch && (full ? ' Exit' : ' Full')}
+          </button>
           <button
             title="Chamber hint"
             aria-label="Chamber hint"

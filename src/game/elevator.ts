@@ -7,7 +7,6 @@ import {
   draw,
   drum,
   group,
-  ink,
   mesh,
   paint,
   plate,
@@ -43,34 +42,6 @@ function fizzlerTexture() {
   return tex
 }
 
-function hologramEmblem() {
-  return ink(256, 256, (c) => {
-    c.translate(128, 128)
-    c.strokeStyle = '#5ee6ff'
-    c.lineWidth = 6
-    c.shadowBlur = 16
-    c.shadowColor = '#3cd8ff'
-    c.beginPath()
-    c.arc(0, 0, 74, 0.25, TAU - 0.35)
-    c.stroke()
-    c.lineWidth = 4
-    c.beginPath()
-    c.arc(0, 0, 52, -0.5, PI * 1.15)
-    c.stroke()
-    for (let i = 0; i < 6; i++) {
-      const a = (i * TAU) / 6
-      c.beginPath()
-      c.moveTo(Math.cos(a) * 56, Math.sin(a) * 56)
-      c.lineTo(Math.cos(a) * 72, Math.sin(a) * 72)
-      c.stroke()
-    }
-    c.fillStyle = '#9ef2ff'
-    c.beginPath()
-    c.arc(0, 0, 12, 0, TAU)
-    c.fill()
-  })
-}
-
 export class Elevator {
   readonly center: T.Vector3
   private readonly cab: T.Group
@@ -78,7 +49,6 @@ export class Elevator {
   private readonly rightDoor: T.Group
   private readonly fizzlerMat?: T.MeshBasicMaterial
   private readonly fizzlerTex?: T.CanvasTexture
-  private readonly holo: T.Mesh
   private readonly cabLight: T.PointLight
   private doorClose = 0
   private offsetY = 0
@@ -101,25 +71,20 @@ export class Elevator {
     const floorMat = paint(0x1e252c, 42, 0x45505a)
     const cyanGlow = solid(0x5ae4ff)
 
-    // 1. Chamberlock Vestibule — strictly behind z = -0.05 so NOTHING clips into the chamber!
-    // Floor sits from z = -0.05 to -3.85 (zero overlap with chamber floor at z >= 0 -> zero Z-fighting)
+    // 1. Chamberlock Vestibule — strictly behind z = -0.05 so NOTHING clips into the chamber
     box(staticParts, floorMat, 4.9, 0.14, 3.8, 0, -0.072, -1.95)
-    // Clean raised steel doorway sill covering the z = -0.05 seam
     box(staticParts, p.edge, 3.45, 0.014, 0.16, 0, 0.007, -0.08)
-    // Ceiling strictly behind z = -0.08 (never clips through EXIT sign)
     box(staticParts, darkWall, 4.9, 0.18, 3.7, 0, 3.88, -1.93)
     for (const side of [-1, 1]) {
-      // Side walls strictly behind z = -0.08 (never clip through checkmark screen)
       box(staticParts, darkWall, 0.2, 3.9, 3.7, side * 2.38, 1.92, -1.93)
       box(staticParts, midSteel, 0.08, 0.14, 3.6, side * 2.26, 0.45, -1.93)
       box(staticParts, midSteel, 0.08, 0.14, 3.6, side * 2.26, 3.35, -1.93)
       box(staticParts, p.edge, 0.12, 0.025, 3.5, side * 1.95, 0.013, -1.85)
     }
-    // Vestibule overhead cool-white light strip
     box(staticParts, p.black, 2.2, 0.08, 1.1, 0, 3.76, -1.8)
     box(staticParts, p.lamp, 2.0, 0.04, 0.85, 0, 3.72, -1.8)
 
-    // 2. Aperture Emancipation Grill pylons at z = -1.25 (on exit chamberlock)
+    // 2. Aperture Emancipation Grill pylons at z = -1.25 (on exit chamberlock only)
     if (role === 'exit') {
       for (const side of [-1, 1]) {
         const pylon = group(staticParts, side * 1.66, 1.62, -1.25)
@@ -155,7 +120,7 @@ export class Elevator {
     )
     box(staticParts, p.black, 0.04, 0.17, 0.78, 0, 0.085, ELEVATOR_Z_OFFSET + 2.38)
 
-    // 4. Vertical Elevator Shaft
+    // 4. Vertical Elevator Shaft (rings placed ONLY above/below doorway height so nothing blocks the entrance!)
     const shaftMat = new T.MeshPhongMaterial({
       color: 0x161c22,
       specular: 0x26323d,
@@ -164,6 +129,7 @@ export class Elevator {
     })
     mesh(staticParts, new T.CylinderGeometry(2.68, 2.68, 30, 36, 1, true), shaftMat, 0, 5.5, ELEVATOR_Z_OFFSET)
     for (let y = -4; y <= 18; y += 2.2) {
+      if (y > -0.6 && y < 4.2) continue // Keep doorway level 100% unobstructed
       const r = ring(staticParts, y % 4.4 === 0 ? cyanGlow : midSteel, 2.58, 0.045, 0, y, ELEVATOR_Z_OFFSET)
       r.rotation.x = PI / 2
     }
@@ -274,22 +240,17 @@ export class Elevator {
       )
     }
 
-    const holoMat = hologramEmblem()
-    holoMat.blending = T.AdditiveBlending
-    holoMat.side = T.DoubleSide
-    this.holo = plate(this.cab, holoMat, 0.78, 0.78, 0, 1.48, -0.75)
-
     this.cabLight = new T.PointLight(0xdaf6ff, 2.4, 9, 1.5)
     this.cabLight.position.set(0, 2.85, 0)
     this.cab.add(this.cabLight)
 
-    // 6. Two Curved Sliding Elevator Doors
+    // 6. Two Curved Sliding Elevator Doors (sleek curved glass panels tucked cleanly inside cab radius)
     const doorMat = new T.MeshPhongMaterial({
       color: 0xc8dce6,
       specular: 0xffffff,
       shininess: 95,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.48,
       side: T.DoubleSide,
     })
     const makeDoor = (side: -1 | 1) => {
@@ -297,7 +258,7 @@ export class Elevator {
       const arcStart = side < 0 ? -0.62 : 0
       mesh(
         pivot,
-        new T.CylinderGeometry(ELEVATOR_RADIUS + 0.06, ELEVATOR_RADIUS + 0.06, 2.88, 16, 1, true, arcStart, 0.62),
+        new T.CylinderGeometry(ELEVATOR_RADIUS - 0.02, ELEVATOR_RADIUS - 0.02, 2.84, 16, 1, true, arcStart, 0.62),
         doorMat,
         0,
         1.64,
@@ -305,7 +266,7 @@ export class Elevator {
       )
       mesh(
         pivot,
-        new T.CylinderGeometry(ELEVATOR_RADIUS + 0.08, ELEVATOR_RADIUS + 0.08, 0.14, 14, 1, true, arcStart, 0.62),
+        new T.CylinderGeometry(ELEVATOR_RADIUS - 0.01, ELEVATOR_RADIUS - 0.01, 0.1, 14, 1, true, arcStart, 0.62),
         p.steel,
         0,
         3.02,
@@ -313,32 +274,32 @@ export class Elevator {
       )
       mesh(
         pivot,
-        new T.CylinderGeometry(ELEVATOR_RADIUS + 0.08, ELEVATOR_RADIUS + 0.08, 0.14, 14, 1, true, arcStart, 0.62),
+        new T.CylinderGeometry(ELEVATOR_RADIUS - 0.01, ELEVATOR_RADIUS - 0.01, 0.1, 14, 1, true, arcStart, 0.62),
         p.steel,
         0,
-        0.26,
+        0.24,
         0,
       )
       const edgeA = side < 0 ? -0.01 : 0.01
       box(
         pivot,
         p.edge,
-        0.07,
-        2.88,
-        0.07,
-        Math.sin(edgeA) * (ELEVATOR_RADIUS + 0.06),
+        0.06,
+        2.84,
+        0.06,
+        Math.sin(edgeA) * (ELEVATOR_RADIUS - 0.02),
         1.64,
-        Math.cos(edgeA) * (ELEVATOR_RADIUS + 0.06),
+        Math.cos(edgeA) * (ELEVATOR_RADIUS - 0.02),
       )
       box(
         pivot,
         cyanGlow,
-        0.025,
-        2.6,
-        0.025,
-        Math.sin(edgeA) * (ELEVATOR_RADIUS + 0.04),
+        0.02,
+        2.56,
+        0.02,
+        Math.sin(edgeA) * (ELEVATOR_RADIUS - 0.03),
         1.64,
-        Math.cos(edgeA) * (ELEVATOR_RADIUS + 0.04),
+        Math.cos(edgeA) * (ELEVATOR_RADIUS - 0.03),
       )
       return pivot
     }
@@ -351,19 +312,17 @@ export class Elevator {
     this.doorClose = this.role === 'entry' ? 1 : 0
     this.offsetY = this.role === 'entry' ? -3.4 : 0
     this.cab.position.y = this.offsetY
-    const openAngle = 0.66 * (1 - this.doorClose)
+    const openAngle = 0.64 * (1 - this.doorClose)
     this.leftDoor.rotation.y = -openAngle
     this.rightDoor.rotation.y = openAngle
   }
 
-  update(dt: number, time: number, active: boolean, elapsed: number): number {
+  update(dt: number, time: number, active: boolean, elapsed: number, shut = false): number {
     if (this.fizzlerTex && this.fizzlerMat) {
       this.fizzlerTex.offset.y = -time * 0.42
       this.fizzlerTex.offset.x = Math.sin(time * 0.7) * 0.06
       this.fizzlerMat.opacity = 0.44 + 0.1 * Math.sin(time * 3.8)
     }
-    this.holo.position.y = 1.48 + Math.sin(time * 1.9) * 0.05
-    this.holo.rotation.z = time * 0.35
 
     if (this.role === 'exit') {
       const targetClose = active ? 1 : 0
@@ -375,20 +334,20 @@ export class Elevator {
         this.offsetY = 0
       }
     } else {
-      // Entry elevator: smoothly rises from -3.4m to 0 during [0..0.75s], then opens curved doors!
+      // Entry elevator: rises smoothly from -3.4m to 0 during [0..0.65s], opens doors at 0.55s, and shuts once player enters chamber
       if (active) {
-        const t = Math.min(1, elapsed / 0.75)
+        const t = Math.min(1, elapsed / 0.65)
         const ease = 1 - (1 - t) * (1 - t) * (1 - t)
         this.offsetY = -3.4 * (1 - ease)
-        const targetClose = elapsed < 0.72 ? 1 : 0
-        this.doorClose = T.MathUtils.damp(this.doorClose, targetClose, 8, dt)
+        const targetClose = elapsed < 0.55 ? 1 : 0
+        this.doorClose = T.MathUtils.damp(this.doorClose, targetClose, 9, dt)
       } else {
         this.offsetY = 0
-        this.doorClose = T.MathUtils.damp(this.doorClose, 0, 8, dt)
+        this.doorClose = T.MathUtils.damp(this.doorClose, shut ? 1 : 0, 8, dt)
       }
     }
 
-    const openAngle = 0.66 * (1 - this.doorClose)
+    const openAngle = 0.64 * (1 - this.doorClose)
     this.leftDoor.rotation.y = -openAngle
     this.rightDoor.rotation.y = openAngle
     this.cab.position.y = this.offsetY

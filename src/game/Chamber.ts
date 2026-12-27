@@ -57,6 +57,8 @@ export class Chamber {
   private arriveTime = 0
   private arriveY = -3.4
   private entryOpen = false
+  private entryClosed = false
+  private inExitLock = false
   private riding = false
   private rideTime = 0
   private rideY = 0
@@ -80,7 +82,7 @@ export class Chamber {
     const l = this.level
     for (const s of l.solids) this.physics.solid(s.center, s.size)
     if (l.pad) this.physics.solid(l.pad.clone().add(V(0, 0.024)), V(1.91, 0.055, 1.91))
-    // Entry doorway blocker: solid while entry elevator is arriving, opens once docked
+    // Entry doorway blocker: solid while arriving and after player enters the chamber
     this.entryDoorBody = this.physics.solid(l.entry.clone().add(V(0, 1.6, -0.05)), V(3.4, 3.2, 0.4))
     if (!l.cake) {
       // Exit doorway blocker: solid while exit is locked, disabled when unlocked
@@ -120,6 +122,8 @@ export class Chamber {
     this.arriveTime = 0
     this.arriveY = -3.4
     this.entryOpen = false
+    this.entryClosed = false
+    this.inExitLock = false
     this.riding = false
     this.rideTime = 0
     this.rideY = 0
@@ -146,7 +150,7 @@ export class Chamber {
     this.lastGround = -1
     this.stepPhase = this.walk = this.foot = 0
     this.cushion = 0.65
-    this.introAt = first ? this.time + 1.05 : -1
+    this.introAt = first ? this.time + 0.9 : -1
     this.view()
     this.energy.update(this.time, this.portals, false)
     if (!first) {
@@ -184,7 +188,7 @@ export class Chamber {
     const c = this.camera
     if (this.arriving) {
       const center = this.entryElevator.center
-      const vib = this.arriveTime < 0.72 ? Math.sin(this.arriveTime * 34) * 0.0025 : 0
+      const vib = this.arriveTime < 0.62 ? Math.sin(this.arriveTime * 34) * 0.0025 : 0
       c.position.set(center.x, center.y + 1.61 + this.arriveY + vib, center.z)
     } else if (this.riding && this.exitElevator) {
       const center = this.exitElevator.center
@@ -377,18 +381,35 @@ export class Chamber {
 
   private circuit() {
     const { pad, beam, exit, cake, lift } = this.level
+    const pos = this.player.pos
     const wasPressed = this.pressed
+
+    // Once player walks into the chamber, shut the entry elevator & airlock behind them
+    if (!this.entryClosed && pos.z < Z - 1.25) {
+      this.entryClosed = true
+      this.entryOpen = false
+      this.entryDoorBody.enable(true)
+      this.sound.open()
+    }
+
     if (pad && this.cube) {
-      const pos = this.cube.pos
+      const cpos = this.cube.pos
       this.pressed =
-        !this.hud.carrying && horizontal(pad, pos) < 1.15 && pos.y > pad.y - 0.05 && pos.y < pad.y + 0.95
+        !this.hud.carrying && horizontal(pad, cpos) < 1.15 && cpos.y > pad.y - 0.05 && cpos.y < pad.y + 0.95
       if (this.pressed && !wasPressed) {
         this.sound.pick(true)
         if (lift) this.say('Funnel online. Now think vertically.')
         if (beam) this.say('Laser online. You can move both portals now.')
       }
     }
-    const lit = (!pad || this.pressed) && (!beam || this.portals.output('laser')?.face.id === 'target')
+
+    const solved = (!pad || this.pressed) && (!beam || this.portals.output('laser')?.face.id === 'target')
+    // Latch exit chamberlock once the player has crossed through the unlocked doorway
+    if (!cake && (solved || this.hud.powered) && pos.z < exit.z - 0.45 && Math.abs(pos.x - exit.x) < 2.4) {
+      this.inExitLock = true
+    }
+
+    const lit = solved || this.inExitLock
     if (!cake && this.hud.powered !== lit) {
       this.hud.powered = lit
       this.hud.hint = false
@@ -400,11 +421,11 @@ export class Chamber {
       }
     }
 
-    if (!cake && lit && this.exitElevator && !this.riding) {
-      const pos = this.player.pos
-      // Passing through the Emancipation Grill fizzles active portals just like Portal
-      if (!this.fizzled && pos.z < exit.z - 1.15 && Math.abs(pos.x - exit.x) < 2.2) {
+    if (!cake && this.exitElevator && !this.riding) {
+      // Passing through the Emancipation Grill fizzles active portals without ever re-locking the elevator!
+      if ((lit || this.inExitLock) && !this.fizzled && pos.z < exit.z - 1.15 && Math.abs(pos.x - exit.x) < 2.2) {
         this.fizzled = true
+        this.inExitLock = true
         if (this.portals.bits) {
           this.portals.reset()
           this.setBridge()
@@ -412,8 +433,8 @@ export class Chamber {
           this.events.flash('#5ae4ff')
         }
       }
-      // Stepping inside the circular elevator cab starts the ride to the next chamber
-      if (horizontal(pos, this.exitElevator.center) < 1.55 && Math.abs(pos.y - exit.y) < 2.2) {
+      // Stepping inside the circular exit elevator cab ALWAYS triggers the ride to the next chamber
+      if (horizontal(pos, this.exitElevator.center) < 1.65 && Math.abs(pos.y - exit.y) < 2.2) {
         this.riding = true
         this.rideTime = 0
         this.rideStart.copy(pos)
@@ -441,12 +462,12 @@ export class Chamber {
     if (this.arriving) {
       this.input.step(dt)
       this.arriveTime += dt
-      if (!this.entryOpen && this.arriveTime >= 0.72) {
+      if (!this.entryOpen && this.arriveTime >= 0.55) {
         this.entryOpen = true
         this.entryDoorBody.enable(false)
         this.sound.open()
       }
-      if (this.arriveTime >= 1.05) {
+      if (this.arriveTime >= 0.85) {
         this.arriving = false
         this.player.warp(this.level.spawn)
       }
@@ -527,7 +548,7 @@ export class Chamber {
   }
   render(renderer: T.WebGLRenderer, aspect: number, dt: number, low: boolean) {
     const t = this.time
-    this.arriveY = this.entryElevator.update(dt, t, this.arriving, this.arriveTime)
+    this.arriveY = this.entryElevator.update(dt, t, this.arriving, this.arriveTime, this.entryClosed)
     if (this.exitElevator) {
       this.rideY = this.exitElevator.update(dt, t, this.riding, this.rideTime)
     }

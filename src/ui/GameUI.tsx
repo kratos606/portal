@@ -207,14 +207,9 @@ export function GameHud({ hud, touch, game, level, captured, captions, pause }: 
         </div>
       )}
       {hud.reconstructing && (
-        <div className="reconstruct-overlay" role="status">
-          <div className="reconstruct-box">
-            <div className="reconstruct-tag">{hud.reconstructReason || 'SUBJECT RECOVERY'}</div>
-            <h3>RECONSTRUCTING TEST SUBJECT</h3>
-            <div className="reconstruct-bar">
-              <i />
-            </div>
-          </div>
+        <div className="reconstruct-banner" role="status">
+          <span>{hud.reconstructReason || 'SUBJECT RECOVERY'}</span>
+          <b>RECONSTRUCTING TEST SUBJECT...</b>
         </div>
       )}
       <div className="notices" aria-live="polite">
@@ -372,7 +367,18 @@ export function Cleared({
   )
 }
 
-export function LoadingScreen({ failure, home }: { failure: string; home: () => void }) {
+export function LoadingScreen({
+  failure,
+  home,
+  percent,
+  label,
+}: {
+  failure: string
+  home: () => void
+  percent?: number
+  label?: string
+}) {
+  const hasProgress = typeof percent === 'number'
   return (
     <div className="loading absolute inset-0 flex flex-col justify-center items-center" role="status">
       <Brand />
@@ -383,10 +389,19 @@ export function LoadingScreen({ failure, home }: { failure: string; home: () => 
             Main menu <ArrowRight size={19} />
           </button>
         </>
+      ) : hasProgress ? (
+        <>
+          <div className="boot-progress-track">
+            <i style={{ width: `${Math.max(4, Math.min(100, percent))}%` }} />
+          </div>
+          <p>
+            {label || 'Loading facility assets...'} ({Math.round(percent)}%)
+          </p>
+        </>
       ) : (
         <>
           <div className="loader" />
-          <p>Preparing chamber</p>
+          <p>{label || 'Preparing chamber'}</p>
         </>
       )}
     </div>

@@ -551,3 +551,45 @@ button.primary:hover {
   opacity: 0.35;
   cursor: default;
 }
+
+/* Subtle In-World Reconstruction Telemetry Pill (keeps 3D ReconstructionPod 100% unobstructed) */
+.reconstruct-banner {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 22px;
+  background: rgba(7, 15, 22, 0.72);
+  border: 1px solid rgba(94, 230, 255, 0.55);
+  box-shadow: 0 0 24px rgba(62, 199, 232, 0.25);
+  pointer-events: none;
+}
+.reconstruct-banner span {
+  font: 600 11px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: #ff982e;
+}
+.reconstruct-banner b {
+  font: 700 20px/1.1 var(--display);
+  letter-spacing: 0.1em;
+  color: #dff8ff;
+}
+
+/* Boot Asset Preloader Progress Bar */
+.boot-progress-track {
+  width: min(76vw, 320px);
+  height: 5px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+  border-radius: 2px;
+}
+.boot-progress-track i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #3ec7e8, #ff982e);
+  transition: width 0.2s ease-out;
+}

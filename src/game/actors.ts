@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
+import { preloaded, type MixamoClipKey } from './preloader'
 import {
   PI,
   TAU,
@@ -23,7 +24,7 @@ import {
   wire,
   type Paints,
 } from './graphics'
-import { V } from './layout'
+import { UP, V } from './layout'
 
 // The projector is a view model with its own depth buffer, not a physics body.
 // Its fixed focal length keeps the muzzle out of walls during a crossing.
@@ -290,7 +291,16 @@ export class Pilot {
   private root: T.Group
   private modelGroup: T.Group
   private mixer: T.AnimationMixer | null = null
-  private actions: Record<string, T.AnimationAction> = {}
+  private actions: Partial<Record<MixamoClipKey, T.AnimationAction>> = {}
+  private weights: Record<MixamoClipKey, number> = {
+    idle: 1,
+    run: 0,
+    jump: 0,
+    runBack: 0,
+    runLeft: 0,
+    walkBack: 0,
+    walkLeft: 0,
+  }
   private bones: Record<string, T.Object3D> = {}
   private gunGroup: T.Group | null = null
   private gunCoreMat: T.MeshBasicMaterial
@@ -303,78 +313,67 @@ export class Pilot {
   private airTime = 0
   private landDip = 0
   private recoil = 0
-  private idleWeight = 1
-  private walkWeight = 0
-  private runWeight = 0
+  private jumpTriggered = false
 
   constructor(scene: T.Scene, private p: Paints) {
     this.root = group(scene)
     this.modelGroup = group(this.root)
-    // Standard Mixamo rigs face +Z; rotate PI so character faces -Z (player forward)
+    // Mixamo FBX characters face +Z; rotate PI so character faces -Z (player forward)
     this.modelGroup.rotation.y = PI
     this.gunCoreMat = solid(0x28aeff)
+    this.tryAttachPreloaded()
+  }
 
-    const loader = new GLTFLoader()
-    loader.load(
-      './models/xbot.glb',
-      (gltf) => {
-        const model = gltf.scene
-        model.traverse((obj) => {
-          if ((obj as T.Mesh).isMesh) {
-            const m = obj as T.Mesh
-            m.frustumCulled = false
-            const mat = m.material as T.MeshStandardMaterial | undefined
-            if (mat && mat.name) {
-              if (mat.name.includes('Joints')) {
-                mat.color.setHex(0x1e252c)
-                mat.metalness = 0.55
-                mat.roughness = 0.42
-              } else {
-                mat.color.setHex(0xeaf0f4)
-                mat.metalness = 0.35
-                mat.roughness = 0.28
-              }
-            }
-          }
-          if (obj.name) {
-            // Three.js GLTFLoader strips colons from Mixamo bone names; index both normalized & raw
-            this.bones[obj.name] = obj
-            this.bones[obj.name.replace(/[:]/g, '')] = obj
-          }
-        })
+  private tryAttachPreloaded() {
+    if (this.loaded || !preloaded.mixamo) return
+    const bundle = preloaded.mixamo
+    const model = SkeletonUtils.clone(bundle.character) as T.Group
+    model.scale.setScalar(bundle.scale)
+    model.position.set(0, bundle.footOffset, 0)
 
-        this.modelGroup.add(model)
+    model.traverse((obj) => {
+      if ((obj as T.Mesh).isMesh) {
+        const m = obj as T.Mesh
+        m.frustumCulled = false
+      }
+      if (obj.name) {
+        this.bones[obj.name] = obj
+        this.bones[obj.name.replace(/[:]/g, '')] = obj
+      }
+    })
 
-        // Setup AnimationMixer with real Mixamo animations (idle, walk, run)
-        this.mixer = new T.AnimationMixer(model)
-        for (const clip of gltf.animations) {
-          const action = this.mixer.clipAction(clip)
-          action.enabled = true
-          action.setEffectiveTimeScale(1)
-          action.setEffectiveWeight(clip.name === 'idle' ? 1 : 0)
-          action.play()
-          this.actions[clip.name] = action
-        }
+    this.modelGroup.add(model)
 
-        // Attach detailed 3D Aperture Portal Gun directly to Mixamo RightHand bone!
-        const rightHand = this.bones['mixamorigRightHand']
-        if (rightHand) {
-          const mount = new T.Group()
-          // Mixamo Armature is scaled 0.01 (cm -> m), so scale mount by 100 to author gun in meters
-          mount.scale.setScalar(100)
-          mount.position.set(0, 6, 2)
-          rightHand.add(mount)
-          this.buildPortalGun(mount)
-        }
+    this.mixer = new T.AnimationMixer(model)
+    for (const [key, clip] of Object.entries(bundle.clips) as [MixamoClipKey, T.AnimationClip][]) {
+      const action = this.mixer.clipAction(clip)
+      action.enabled = true
+      action.setEffectiveTimeScale(1)
+      action.setEffectiveWeight(key === 'idle' ? 1 : 0)
+      if (key === 'jump') {
+        action.setLoop(T.LoopOnce, 1)
+        action.clampWhenFinished = true
+      }
+      action.play()
+      this.actions[key] = action
+    }
 
-        this.loaded = true
-        this.applyLayer()
-      },
-      undefined,
-      (err) => {
-        console.error('Failed to load Mixamo Xbot.glb:', err)
-      },
-    )
+    // Attach detailed 3D Aperture Portal Gun directly to Mixamo RightHand bone
+    const rightHand =
+      this.bones['mixamorigRightHand'] ||
+      Object.entries(this.bones).find(([k]) => /righthand$/i.test(k))?.[1]
+    if (rightHand) {
+      const mount = new T.Group()
+      // Compensate for character's global scale so Portal Gun is authored in clean real-world meters
+      const invScale = 1 / Math.max(0.0001, bundle.scale)
+      mount.scale.setScalar(invScale)
+      mount.position.set(0, 0.06 * invScale, 0.02 * invScale)
+      rightHand.add(mount)
+      this.buildPortalGun(mount)
+    }
+
+    this.loaded = true
+    this.applyLayer()
   }
 
   private buildPortalGun(parent: T.Group) {
@@ -383,19 +382,19 @@ export class Pilot {
     const gun = (this.gunGroup = group(parent, 0, 0, 0))
     gun.position.set(0, 0, 0)
 
-    box(gun, darkCarbon, 0.08, 0.12, 0.16, 0, -0.02, -0.04, 0.018)
-    axle(gun, p.white, 0.11, 0.38, 0, 0.055, -0.17, 0.092)
-    ring(gun, this.gunCoreMat, 0.062, 0.016, 0, 0.158, -0.17).rotation.x = PI / 2
-    axle(gun, this.gunCoreMat, 0.056, 0.12, 0, 0.055, -0.37)
-    axle(gun, darkCarbon, 0.08, 0.26, 0, 0.055, -0.5, 0.066)
-    ring(gun, this.gunCoreMat, 0.08, 0.013, 0, 0.055, -0.61)
-    link(gun, darkCarbon, 0.014, V(0.058, 0.13, -0.06), V(0.046, 0.13, -0.37), 0.011)
-    link(gun, darkCarbon, 0.014, V(-0.058, 0.13, -0.06), V(-0.046, 0.13, -0.37), 0.011)
+    box(gun, darkCarbon, 0.075, 0.11, 0.15, 0, -0.02, -0.04, 0.018)
+    axle(gun, p.white, 0.1, 0.36, 0, 0.052, -0.16, 0.085)
+    ring(gun, this.gunCoreMat, 0.058, 0.015, 0, 0.15, -0.16).rotation.x = PI / 2
+    axle(gun, this.gunCoreMat, 0.052, 0.11, 0, 0.052, -0.35)
+    axle(gun, darkCarbon, 0.074, 0.25, 0, 0.052, -0.48, 0.062)
+    ring(gun, this.gunCoreMat, 0.074, 0.012, 0, 0.052, -0.58)
+    link(gun, darkCarbon, 0.013, V(0.054, 0.12, -0.06), V(0.042, 0.12, -0.35), 0.01)
+    link(gun, darkCarbon, 0.013, V(-0.054, 0.12, -0.06), V(-0.042, 0.12, -0.35), 0.01)
     for (let j = 0; j < 3; j++) {
-      const prong = group(gun, 0, 0.055, -0.59)
+      const prong = group(gun, 0, 0.052, -0.56)
       prong.rotation.z = (j * TAU) / 3 + PI / 6
-      link(prong, p.steel, 0.014, V(0, 0.075, 0), V(0, 0.138, -0.12), 0.01)
-      link(prong, p.white, 0.012, V(0, 0.138, -0.12), V(0, 0.105, -0.23), 0.008)
+      link(prong, p.steel, 0.013, V(0, 0.07, 0), V(0, 0.13, -0.11), 0.009)
+      link(prong, p.white, 0.011, V(0, 0.13, -0.11), V(0, 0.098, -0.21), 0.007)
     }
   }
 
@@ -420,60 +419,80 @@ export class Pilot {
     yaw: number,
     pitch: number,
     _cycle: number,
-    speed: number,
+    _speed: number,
     ground: boolean,
     _time: number,
     dt: number,
-    carrying = false,
+    _carrying = false,
   ) {
+    if (!this.loaded) this.tryAttachPreloaded()
+
     if (ground && !this.wasGrounded && this.airTime > 0.14) {
-      this.landDip = Math.min(0.16, this.airTime * 0.28)
+      this.landDip = Math.min(0.14, this.airTime * 0.24)
     }
+    if (!ground && !this.jumpTriggered) {
+      this.jumpTriggered = true
+      this.actions.jump?.reset().play()
+    } else if (ground) {
+      this.jumpTriggered = false
+    }
+
     this.wasGrounded = ground
     this.airTime = ground ? 0 : this.airTime + dt
     this.landDip = T.MathUtils.damp(this.landDip, 0, 10, dt)
     this.recoil = T.MathUtils.damp(this.recoil, 0, 14, dt)
 
-    this.root.position.set(pos.x, pos.y - 0.9 - this.landDip * 0.4, pos.z)
+    this.root.position.set(pos.x, pos.y - 0.9 - this.landDip * 0.35, pos.z)
     this.root.rotation.y = yaw
 
     if (!this.loaded || !this.mixer) return
 
-    // Always keep total animation weight = 1.0 (never blend into bind-pose A-pose!)
+    // Compute local movement direction (forward = -Z, backward = +Z, left = -X, right = +X)
     const horizSpeed = Math.hypot(velocity.x, velocity.z)
-    const targetRun = ground && horizSpeed > 3.2 ? 1 : !ground ? 1 : 0
-    const targetWalk = ground && horizSpeed > 0.25 && horizSpeed <= 3.2 ? 1 : 0
-    const targetIdle = ground && horizSpeed <= 0.25 ? 1 : 0
+    const localVel =
+      horizSpeed > 0.08
+        ? V(velocity.x, 0, velocity.z).applyAxisAngle(UP, -yaw)
+        : V(0, 0, 0)
+    const fast = horizSpeed > 2.8
 
-    this.idleWeight = T.MathUtils.damp(this.idleWeight, targetIdle, 10, dt)
-    this.walkWeight = T.MathUtils.damp(this.walkWeight, targetWalk, 10, dt)
-    this.runWeight = T.MathUtils.damp(this.runWeight, targetRun, 10, dt)
+    // Choose target animation from all 7 uploaded Mixamo FBX clips
+    let target: MixamoClipKey = 'idle'
+    if (!ground) {
+      target = 'jump'
+    } else if (horizSpeed > 0.25) {
+      if (localVel.z > 0.45) {
+        target = fast ? 'runBack' : 'walkBack'
+      } else if (localVel.x < -0.55) {
+        target = fast ? 'runLeft' : 'walkLeft'
+      } else {
+        target = 'run'
+      }
+    }
 
-    const sum = Math.max(0.001, this.idleWeight + this.walkWeight + this.runWeight)
-    this.actions['idle']?.setEffectiveWeight(this.idleWeight / sum)
-    this.actions['walk']?.setEffectiveWeight(this.walkWeight / sum)
-    this.actions['run']?.setEffectiveWeight(this.runWeight / sum)
-
-    if (this.actions['walk']) this.actions['walk'].setEffectiveTimeScale(Math.max(0.75, speed * 1.15))
-    if (this.actions['run']) this.actions['run'].setEffectiveTimeScale(ground ? Math.max(0.85, speed * 1.05) : 0.2)
+    let sum = 0
+    for (const k of Object.keys(this.weights) as MixamoClipKey[]) {
+      const want = k === target ? 1 : 0
+      this.weights[k] = T.MathUtils.damp(this.weights[k], want, k === 'jump' ? 14 : 11, dt)
+      sum += this.weights[k]
+    }
+    const norm = Math.max(0.001, sum)
+    for (const k of Object.keys(this.weights) as MixamoClipKey[]) {
+      this.actions[k]?.setEffectiveWeight(this.weights[k] / norm)
+    }
 
     this.mixer.update(dt)
 
-    // Upper-body look & right-arm Portal Gun aiming on top of Mixamo skeleton
+    // Subtle upper-body pitch tracking + world-locked Portal Gun aim on Mixamo RightHand
     const aimPitch = T.MathUtils.clamp(pitch, -1.0, 1.0)
+    const spine = this.bones['mixamorigSpine2'] || this.bones['mixamorigSpine1']
+    if (spine) spine.rotation.x -= aimPitch * 0.28
     const head = this.bones['mixamorigHead']
-    if (head) head.rotation.x -= aimPitch * 0.55
+    if (head) head.rotation.x -= aimPitch * 0.35
 
-    const rightArm = this.bones['mixamorigRightArm']
-    const rightForeArm = this.bones['mixamorigRightForeArm']
-    const rightHand = this.bones['mixamorigRightHand']
-    if (rightArm && rightForeArm) {
-      // Natural right-side ready stance (arm forward-right at chest/hip height, never sideways or crossing chest)
-      rightArm.rotation.set(0.88 - aimPitch * 0.45, -0.15, -0.45)
-      rightForeArm.rotation.set(0.32, 0.28, -0.35)
-    }
+    const rightHand =
+      this.bones['mixamorigRightHand'] ||
+      Object.entries(this.bones).find(([k]) => /righthand$/i.test(k))?.[1]
     if (rightHand && this.gunGroup) {
-      // Update skeleton world matrices and lock Portal Gun orientation dead-straight along player (yaw, pitch)!
       this.root.updateMatrixWorld(true)
       rightHand.getWorldQuaternion(this.tmpQ1).invert()
       this.tmpE.set(aimPitch + this.recoil * 0.14, yaw, 0, 'YXZ')
@@ -481,27 +500,139 @@ export class Pilot {
       this.gunGroup.quaternion.copy(this.tmpQ1).multiply(this.tmpQ2)
       this.gunGroup.position.set(0, 0, this.recoil * 0.05)
     }
+  }
+}
 
-    if (carrying) {
-      const leftArm = this.bones['mixamorigLeftArm']
-      const leftForeArm = this.bones['mixamorigLeftForeArm']
-      if (leftArm && leftForeArm) {
-        leftArm.rotation.set(1.05 - aimPitch * 0.5, -0.15, 1.2)
-        leftForeArm.rotation.set(0.22, 0, 0.25)
-      }
+/**
+ * In-world 3D Aperture Reassembly / Reconstruction Chamber surrounding the player on death.
+ * Replaces any flat HTML popup with a real 3D holographic reconstruction area around the character.
+ */
+export class ReconstructionPod {
+  private readonly root: T.Group
+  private readonly fieldMesh: T.Mesh
+  private readonly fieldMat: T.MeshBasicMaterial
+  private readonly scanRing1: T.Mesh
+  private readonly scanRing2: T.Mesh
+  private readonly scanMat: T.MeshBasicMaterial
+  private readonly pylons: T.Group
+  private readonly particles: T.Group
+  private readonly motes: { mesh: T.Mesh; angle: number; height: number; speed: number; radius: number }[] = []
+  private readonly light: T.PointLight
+
+  constructor(scene: T.Scene, p: Paints) {
+    this.root = group(scene)
+    this.root.visible = false
+
+    const cyan = solid(0x5ae4ff)
+    const amber = solid(0xff982e)
+    const darkMetal = paint(0x1e262e, 45, 0x3b4652)
+
+    // Circular reconstruction floor pad & glowing concentric rings
+    drum(this.root, darkMetal, 1.62, 0.05, 0, 0.025, 0, 1.68, 48)
+    const outerFloorRing = ring(this.root, cyan, 1.54, 0.028, 0, 0.06, 0)
+    outerFloorRing.rotation.x = PI / 2
+    const innerFloorRing = ring(this.root, amber, 0.92, 0.02, 0, 0.06, 0)
+    innerFloorRing.rotation.x = PI / 2
+
+    // 4 vertical Aperture emitter pylons surrounding the player
+    this.pylons = group(this.root)
+    for (let i = 0; i < 4; i++) {
+      const a = (i * PI) / 2 + PI / 4
+      const px = Math.cos(a) * 1.48
+      const pz = Math.sin(a) * 1.48
+      const pylon = group(this.pylons, px, 0, pz)
+      pylon.rotation.y = -a + PI / 2
+      box(pylon, darkMetal, 0.16, 2.35, 0.18, 0, 1.18, 0, 0.02)
+      box(pylon, p.white, 0.1, 2.25, 0.05, 0, 1.18, 0.09, 0.01)
+      box(pylon, cyan, 0.036, 2.1, 0.03, 0, 1.18, -0.095)
+      box(pylon, amber, 0.12, 0.06, 0.12, 0, 2.38, 0)
+    }
+    const topRing = ring(this.pylons, darkMetal, 1.48, 0.055, 0, 2.34, 0)
+    topRing.rotation.x = PI / 2
+    const topGlow = ring(this.pylons, cyan, 1.42, 0.02, 0, 2.31, 0)
+    topGlow.rotation.x = PI / 2
+
+    // Translucent holographic cylindrical containment field
+    this.fieldMat = new T.MeshBasicMaterial({
+      color: 0x3ee2ff,
+      transparent: true,
+      opacity: 0.14,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide,
+    })
+    this.fieldMesh = mesh(
+      this.root,
+      new T.CylinderGeometry(1.38, 1.38, 2.28, 36, 1, true),
+      this.fieldMat,
+      0,
+      1.18,
+      0,
+    )
+
+    // 2 sweeping holographic reconstruction laser rings
+    this.scanMat = new T.MeshBasicMaterial({
+      color: 0x7ef2ff,
+      transparent: true,
+      opacity: 0.9,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.scanRing1 = mesh(this.root, new T.TorusGeometry(1.34, 0.032, 12, 48), this.scanMat, 0, 0.2, 0)
+    this.scanRing1.rotation.x = PI / 2
+    this.scanRing2 = mesh(this.root, new T.TorusGeometry(1.18, 0.022, 10, 48), amber, 0, 1.8, 0)
+    this.scanRing2.rotation.x = PI / 2
+
+    // 28 spiraling reconstruction energy motes
+    this.particles = group(this.root)
+    const moteGeo = new T.BoxGeometry(0.045, 0.045, 0.045)
+    for (let i = 0; i < 28; i++) {
+      const m = new T.Mesh(moteGeo, i % 4 === 0 ? amber : cyan)
+      this.particles.add(m)
+      this.motes.push({
+        mesh: m,
+        angle: (i / 28) * TAU,
+        height: (i % 14) * 0.16,
+        speed: 1.8 + (i % 5) * 0.35,
+        radius: 0.55 + (i % 7) * 0.12,
+      })
     }
 
-    // Dynamic airborne jump / fall Mixamo leg pose (keep natural Mixamo run left arm — never T-pose!)
-    if (!ground) {
-      const rising = velocity.y > 0.4
-      const lUp = this.bones['mixamorigLeftUpLeg']
-      const lLeg = this.bones['mixamorigLeftLeg']
-      const rUp = this.bones['mixamorigRightUpLeg']
-      const rLeg = this.bones['mixamorigRightLeg']
-      if (lUp) lUp.rotation.x = rising ? -0.75 : -0.45
-      if (lLeg) lLeg.rotation.x = rising ? 1.15 : 0.7
-      if (rUp) rUp.rotation.x = rising ? 0.32 : 0.16
-      if (rLeg) rLeg.rotation.x = rising ? 0.52 : 0.38
+    this.light = new T.PointLight(0x5ae4ff, 3.2, 8.5, 1.4)
+    this.light.position.set(0, 1.4, 0)
+    this.root.add(this.light)
+  }
+
+  update(active: boolean, center: T.Vector3, elapsed: number, duration: number) {
+    this.root.visible = active
+    if (!active) return
+
+    this.root.position.set(center.x, center.y - 0.9, center.z)
+    const p = Math.min(1, elapsed / duration)
+    // Smooth deploy in first 15%, hold during reconstruction, dissolve in last 20%
+    const envelope = p < 0.15 ? p / 0.15 : p > 0.8 ? (1 - p) / 0.2 : 1
+    const scaleY = 0.2 + 0.8 * envelope
+    this.pylons.scale.set(1, scaleY, 1)
+    this.fieldMesh.scale.set(1, scaleY, 1)
+    this.fieldMat.opacity = 0.16 * envelope * (0.85 + 0.15 * Math.sin(elapsed * 18))
+    this.scanMat.opacity = 0.95 * envelope
+    this.light.intensity = 3.6 * envelope
+
+    // Sweep two laser rings up & down across the character's body
+    const sweep1 = 0.15 + 1.95 * (0.5 + 0.5 * Math.sin(elapsed * 4.2 - PI / 2))
+    const sweep2 = 0.15 + 1.95 * (0.5 + 0.5 * Math.cos(elapsed * 3.4))
+    this.scanRing1.position.y = sweep1
+    this.scanRing2.position.y = sweep2
+
+    // Spiral reconstruction motes inward & upward around the character
+    const pull = 1 - 0.45 * Math.sin(p * PI)
+    for (const m of this.motes) {
+      const a = m.angle + elapsed * m.speed
+      const r = m.radius * pull
+      const y = ((m.height + elapsed * 0.9) % 2.15) + 0.1
+      m.mesh.position.set(Math.cos(a) * r, y, Math.sin(a) * r)
+      m.mesh.rotation.set(elapsed * 3, a, 0)
+      m.mesh.scale.setScalar(envelope)
     }
   }
 }

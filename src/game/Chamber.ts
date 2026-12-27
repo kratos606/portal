@@ -9,7 +9,7 @@ import type { Input } from './input'
 import { Portals } from './portals'
 import { palette, release, type Maps } from './graphics'
 import { Architecture } from './architecture'
-import { Iris, Pilot, Projector } from './actors'
+import { Iris, Pilot, Projector, ReconstructionPod } from './actors'
 import { Devices } from './devices'
 import { Discharge, Energy } from './energy'
 import { Dessert } from './cake'
@@ -36,6 +36,7 @@ export class Chamber {
   private readonly exitDoorBody?: Body
   private readonly iris: Iris
   private readonly pilot: Pilot
+  private readonly pod: ReconstructionPod
   private readonly pulse: Discharge
   private readonly dessert?: Dessert
   private readonly bridge?: Body
@@ -73,7 +74,6 @@ export class Chamber {
   private lastGapVoiceAt = -10
   private reconstructing = false
   private reconstructTime = 0
-  private reconstructWarped = false
   private reconstructReason = ''
   private hud: Hud = { ...initialHud }
   private lastHud = ''
@@ -119,6 +119,7 @@ export class Chamber {
       V(index === 5 ? 3.96 : -0.87, 3.8 + Math.min(l.gallery, 0.83), index === 5 ? -2.65 : 1.18),
     )
     this.pilot = new Pilot(this.scene, p)
+    this.pod = new ReconstructionPod(this.scene, p)
     if (l.cake) this.dessert = new Dessert(this.scene, p)
     this.reset(true)
   }
@@ -145,7 +146,6 @@ export class Chamber {
     this.lastZapAt = -10
     this.reconstructing = false
     this.reconstructTime = 0
-    this.reconstructWarped = false
     this.reconstructReason = ''
     this.pilot.setThirdPerson(this.thirdPerson)
     this.entryElevator.reset()
@@ -218,6 +218,25 @@ export class Chamber {
       const py = T.MathUtils.lerp(this.rideStart.y + 0.69, center.y + 1.61, blend)
       const vib = this.rideTime > 0.55 ? Math.sin(this.rideTime * 34) * 0.0035 : 0
       c.position.set(px, py + this.rideY + vib, pz)
+    } else if (this.reconstructing) {
+      const target = this.player.pos.clone().add(V(0, 0.25, 0))
+      const zDir = target.z >= 0 ? -1 : 1
+      const angle = -0.75 + Math.min(1, this.reconstructTime / 2.2) * 1.5
+      const desired = target.clone().add(V(Math.sin(angle) * 3.25, 0.92, zDir * Math.cos(angle) * 3.25))
+      const toCam = desired.clone().sub(target)
+      let maxDist = toCam.length()
+      const ray = new T.Ray(target, toCam.clone().normalize())
+      const hit = V()
+      for (const solidBox of this.level.solids) {
+        if (ray.intersectBox(solidBox.bounds, hit)) {
+          const d = hit.distanceTo(target) - 0.25
+          if (d < maxDist) maxDist = Math.max(1.2, d)
+        }
+      }
+      c.position.copy(target).addScaledVector(ray.direction, maxDist)
+      c.lookAt(target)
+      c.updateMatrixWorld()
+      return
     } else if (this.thirdPerson) {
       const eye = this.player.pos.clone().add(V(0, 0.72, 0))
       const euler = new T.Euler(this.input.pitch, this.input.yaw, 0, 'YXZ')
@@ -407,9 +426,19 @@ export class Chamber {
     if (this.reconstructing) return
     this.reconstructing = true
     this.reconstructTime = 0
-    this.reconstructWarped = false
     this.reconstructReason = reason === 'laser' ? 'THERMAL BEAM FATALITY' : 'CHAMBER HAZARD RECOVERY'
     this.walk = 0
+    const checkpoint = this.level.index === 4 && this.pressed
+    this.player.warp(checkpoint ? V(0, 3.55, -7.3) : V(this.level.entry.x, 0.92, Z - 2.2))
+    this.input.yaw = 0
+    this.input.pitch = 0
+    this.health = 100
+    this.damage = 0
+    this.projected = false
+    this.cushion = 2.6
+    if (this.hud.carrying && this.cube) this.cube.warp(this.player.pos.clone().add(V(0, 0.2, -1.68)))
+    // Reveal Mixamo character inside the 3D holographic ReconstructionPod surrounding them!
+    this.pilot.setThirdPerson(true)
     this.sound.reconstruct()
     this.events.flash(reason === 'laser' ? '#ec4525' : '#0b1824')
     if (reason === 'gap' && this.level.gap && this.time - this.lastGapVoiceAt > 7) {
@@ -569,20 +598,9 @@ export class Chamber {
     }
     if (this.reconstructing) {
       this.reconstructTime += dt
-      if (!this.reconstructWarped && this.reconstructTime >= 0.72) {
-        this.reconstructWarped = true
-        const checkpoint = this.level.index === 4 && this.pressed
-        this.player.warp(checkpoint ? V(0, 3.55, -7.3) : V(this.level.entry.x, 0.92, Z - 1.5))
-        this.input.yaw = 0
-        this.input.pitch = 0
-        this.health = 100
-        this.damage = 0
-        this.projected = false
-        this.cushion = 1.4
-        if (this.hud.carrying && this.cube) this.cube.warp(this.player.pos.clone().add(V(0, 0.2, -1.68)))
-      }
-      if (this.reconstructTime >= 1.45) {
+      if (this.reconstructTime >= 2.2) {
         this.reconstructing = false
+        this.pilot.setThirdPerson(this.thirdPerson)
       }
       return
     }
@@ -704,12 +722,13 @@ export class Chamber {
       dt,
       this.hud.carrying,
     )
+    this.pod.update(this.reconstructing, this.player.pos, this.reconstructTime, 2.2)
     this.energy.update(t, this.portals, this.pressed)
     this.pulse.update(t)
     this.portals.render(renderer, this.camera, t, low)
     renderer.clear()
     renderer.render(this.scene, this.camera)
-    if (!this.thirdPerson) {
+    if (!this.thirdPerson && !this.reconstructing) {
       this.gun.update(aspect, dt, this.stepPhase, this.walk, this.hud.carrying, t)
       renderer.clearDepth()
       renderer.render(this.gun.scene, this.gun.camera)

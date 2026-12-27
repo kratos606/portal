@@ -6,6 +6,7 @@ import type { Action, GameEvents, Session } from './contracts'
 import { loadMaps, type Maps } from './graphics'
 import { Input } from './input'
 import { loadPhysics, type Bullet } from './physics'
+import { preloaded } from './preloader'
 
 const STEP = 1 / 90
 
@@ -27,7 +28,7 @@ export async function createLab(canvas: HTMLCanvasElement, sound: Sound, events:
   })
   renderer.autoClear = false
   try {
-    const [api, maps] = await Promise.all([loadPhysics(), loadMaps(renderer, lightweight), document.fonts.ready])
+    const [api, maps] = await Promise.all([preloaded.physics ? Promise.resolve(preloaded.physics) : loadPhysics(), loadMaps(renderer, lightweight), document.fonts.ready])
     return new Lab(renderer, api, maps, sound, events, software)
   } catch (e) {
     renderer.dispose()

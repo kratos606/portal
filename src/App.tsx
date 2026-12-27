@@ -3,11 +3,12 @@ import { chambers, lastTest } from './content'
 import { defaults, Sound, type Settings } from './game/audio'
 import { initialHud, type Session } from './game/contracts'
 import { createLab } from './game/Lab'
+import { preloadAllAssets } from './game/preloader'
 import Menu, { type MenuAction, type Panel } from './ui/Menu'
 import { Chambers, Controls, Options, PanelWindow, Portfolio } from './ui/Panels'
 import { Cleared, GameHud, LoadingScreen, PauseScreen } from './ui/GameUI'
 
-type Mode = 'home' | 'loading' | 'playing' | 'paused' | 'cleared' | 'failure'
+type Mode = 'boot' | 'home' | 'loading' | 'playing' | 'paused' | 'cleared' | 'failure'
 const titles = { settings: 'Settings', controls: 'Controls', portfolio: 'Portfolio', chambers: 'Chambers' }
 
 function read<T>(key: string, fallback: T): T {
@@ -26,7 +27,9 @@ function save(key: string, value: unknown) {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<Mode>('home')
+  const [mode, setMode] = useState<Mode>('boot')
+  const [bootPercent, setBootPercent] = useState(4)
+  const [bootLabel, setBootLabel] = useState('Initializing YB Labs facility...')
   const [panel, setPanel] = useState<Panel | null>(null)
   const [tab, setTab] = useState(0)
   const [progress, setProgress] = useState(() =>
@@ -195,14 +198,39 @@ export default function App() {
   function action(name: MenuAction) {
     audio.wake()
     audio.select()
-    if (name === 'start') void launch(progress)
-    else show(name)
+    if (name === 'continue') {
+      void launch(progress)
+    } else if (name === 'new') {
+      setProgress(0)
+      save('progress', 0)
+      void launch(0)
+    } else {
+      show(name)
+    }
   }
 
   function next() {
     if (level === lastTest) home()
     else void launch(level + 1)
   }
+
+  useEffect(() => {
+    let cancelled = false
+    void preloadAllAssets((pct, label) => {
+      if (cancelled) return
+      setBootPercent(pct)
+      setBootLabel(label)
+    }).finally(() => {
+      if (!cancelled) {
+        window.setTimeout(() => {
+          if (!cancelled) setMode((m) => (m === 'boot' ? 'home' : m))
+        }, 220)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     audio.configure(settings)
@@ -258,7 +286,7 @@ export default function App() {
         ref={canvas}
         className="game-canvas"
         aria-label="YB Labs puzzle chamber"
-        aria-hidden={mode === 'home'}
+        aria-hidden={mode === 'home' || mode === 'boot'}
       />
       <div className="absolute inset-0 pointer-events-none opacity-0" ref={flash} />
       <div
@@ -277,6 +305,9 @@ export default function App() {
           active={!panel}
           onAction={action}
         />
+      )}
+      {mode === 'boot' && (
+        <LoadingScreen failure="" home={home} percent={bootPercent} label={bootLabel} />
       )}
       {(mode === 'loading' || mode === 'failure') && <LoadingScreen failure={failure} home={home} />}
       {mode === 'playing' && instance.current && (

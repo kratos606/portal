@@ -8,6 +8,7 @@ import {
   Grid2X2,
   Keyboard,
   Play,
+  RotateCcw,
   Settings,
   type LucideIcon,
 } from 'lucide-react'
@@ -17,7 +18,7 @@ import type { Sound } from '../game/audio'
 import { lastTest } from '../content'
 
 export type Panel = 'portfolio' | 'settings' | 'controls' | 'chambers'
-export type MenuAction = Panel | 'start'
+export type MenuAction = Panel | 'continue' | 'new'
 
 type MenuProps = {
   audio: Sound
@@ -29,13 +30,22 @@ type MenuProps = {
 }
 
 export default function Menu({ audio, enabled, toggle, onAction, active, progress }: MenuProps) {
-  const items: [MenuAction, string, LucideIcon][] = [
-    ['start', !progress ? 'Start game' : progress >= lastTest ? 'Cake chamber' : 'Continue', Play],
-    ['portfolio', 'View portfolio', FolderOpen],
-    ['controls', 'Controls', Keyboard],
-    ['settings', 'Settings', Settings],
-  ]
-  if (progress) items.splice(2, 0, ['chambers', 'Chambers', Grid2X2])
+  const items: [MenuAction, string, LucideIcon][] =
+    progress > 0
+      ? [
+          ['continue', progress >= lastTest ? 'Continue (Cake)' : 'Continue', Play],
+          ['new', 'New game', RotateCcw],
+          ['portfolio', 'View portfolio', FolderOpen],
+          ['chambers', 'Chambers', Grid2X2],
+          ['controls', 'Controls', Keyboard],
+          ['settings', 'Settings', Settings],
+        ]
+      : [
+          ['new', 'New game', Play],
+          ['portfolio', 'View portfolio', FolderOpen],
+          ['controls', 'Controls', Keyboard],
+          ['settings', 'Settings', Settings],
+        ]
   const [selected, select] = useState(0)
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   useEffect(() => {
@@ -106,8 +116,8 @@ export default function Menu({ audio, enabled, toggle, onAction, active, progres
             >
               <Icon
                 size={22}
-                strokeWidth={action === 'start' ? 1.3 : 1.85}
-                fill={action === 'start' ? 'currentColor' : 'none'}
+                strokeWidth={action === 'continue' || (action === 'new' && progress === 0) ? 1.3 : 1.85}
+                fill={action === 'continue' || (action === 'new' && progress === 0) ? 'currentColor' : 'none'}
               />
               <span>{name}</span>
               <ChevronsRight className="link-tail" size={22} strokeWidth={2.15} />
